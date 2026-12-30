@@ -50,6 +50,7 @@ flowchart TD
 ### 3.1 Trilha Procedural / Agêntica (Blender nativo)
 - **Quando usar:** props *hard-surface*, armas, móveis, arquitetura modular, cenários, peças mecânicas, composições e ajustes precisos de escala/pivô.
 - **Como funciona:** o agente LLM chama **ferramentas MCP estruturadas** (evitando depender exclusivamente de `exec()` arbitrário de `bpy`), manipulando primitivas, `bmesh`, modificadores (`Bevel`, `Boolean`, `Solidify`, `Weighted Normal`, `Subdivision Surface`), *Geometry Nodes* e materiais `Principled BSDF`.
+- **Modo opcional de *Blockout / White-box* (pré-arte):** para cenas e peças modulares, validar primeiro proporções, escala métrica e *color-coding* semântico (estático / interativo / destrutível / colisão `UCX_`) antes de rodar *bake* pesado em Cycles ou acionar modelos neurais.
 - **Vantagens:** topologia limpa desde a origem, hierarquia e nomes semânticos, dimensões reais em metros, pivôs corretos, baixo custo computacional (CPU) e 100% editável.
 
 ### 3.2 Trilha Neural (Adaptadores Image/Text-to-3D)
@@ -122,6 +123,7 @@ Os parâmetros abaixo seguem as diretrizes **Khronos Asset Creation Guidelines 2
 
 ### 4.3 UV Mapping e Texel Density
 - UVs **sem sobreposição** em `[0, 1]` (sobreposição apenas intencional para *mirroring* ou *trim sheets*).
+- **`UV2` opcional (*Lightmap UV*):** para arquitetura/ambientes grandes que utilizem *tiling* ou *trim sheets* no `UV0` e destino com *baked lighting* (Unity/Unreal), prever um segundo canal UV sem sobreposição (`UV2` / `UVMap_Lightmap`).
 - **Texel Density (TD):** referência baseline **`10.24 px/cm` (1024 px/m)**; `5.12 px/cm` para *background*; `20.48 px/cm` para *hero assets* / *close-ups*.
 - **Padding / Gutter mínimo (evita *mipmap bleed*):**
   | Resolução | Edge Padding (por ilha) | Gutter entre ilhas (2×) |
@@ -133,6 +135,7 @@ Os parâmetros abaixo seguem as diretrizes **Khronos Asset Creation Guidelines 2
 
 ### 4.4 Materiais PBR e Convenções de Textura
 - **Workflow:** `Metallic-Roughness` compatível com **Principled BSDF v2** (Blender).
+- **Hard/Soft Edges (*Smoothing Groups*):** controlar explicitamente arestas duras vs. suaves em props *hard-surface* antes do *bake* de normal map (no Blender 5.2 LTS, usar `set_sharp_from_angle` ou normais customizadas).
 - **Empacotamento ORM:** `R = Ambient Occlusion`, `G = Roughness`, `B = Metallic`.
 - **Color Spaces (obrigatório):**
   - **sRGB:** `Base Color / Albedo`, `Emissive`.
@@ -142,6 +145,7 @@ Os parâmetros abaixo seguem as diretrizes **Khronos Asset Creation Guidelines 2
   - **DirectX (`-Y`, Green Down):** quando o alvo explícito for **Unreal Engine** (inverter canal Verde).
 - **Nomenclatura padrão:** `<Prefix>_<Asset>_<Descriptor>[_<Variant>]` (ASCII, sem espaços, sem `.001`, ≤ 63 chars no Blender):
   - Malhas/Materiais/Texturas/Colisão: `SM_`, `SK_`, `M_`, `MI_`, `T_`, `UCX_` (*collision proxy* convexo padrão Unreal).
+  - Peças modulares/arquitetura: o `<Descriptor>` pode incluir dimensões explícitas (ex.: `SM_Wall_Interior_200x300cm`), inspirado no padrão de *blockout* documentado pela Unity.
   - Sufixos de textura: `_BC`, `_N`, `_R`, `_M`, `_AO`, `_ORM`, `_E`.
 
 ---
@@ -180,14 +184,14 @@ Em vez de depender somente de código `bpy` livre, o servidor MCP exporá **ferr
    - `mesh_repair` — `merge doubles`, remove degeneradas/*T-junctions*/floaters, recalcula normais, *fill holes*, suavização preservando volume (*Taubin*). *Fallback pesado opcional:* worker CLI isolado com filtros estilo MeshLab (`non-manifold edges/vertices`, `close holes`, remoção de componentes por diâmetro/nº de faces).
    - `mesh_retopo` — *fallback chain*: `QEM/Decimate` → `Voxel Remesh` → `QuadriFlow` (ou `Instant Meshes`). Para reconstrução *watertight* de nuvens/malhas muito quebradas: **Screened Poisson** via `Open3D` (MIT).
    - `mesh_generate_lods` — gera LOD0/LOD1/LOD2 conforme perfil (e *collision proxy* `UCX_` opcional), com suporte a **decimação QEM preservando UVs/textura** (inspirado em `quadric_edge_collapse_with_texture` do MeshLab).
-   - `asset_normalize_transforms` — aplica escala/rotação, unidade em metros e posiciona pivô.
+   - `asset_normalize_transforms` — aplica escala/rotação, unidade em metros, posiciona pivô (e, em evolução futura para *props* interativos, metadados de juntas/pivôs *hinge*/*slider* com limites).
 4. **UV e Bake PBR**
    - `uv_unwrap_and_pack` — `Smart UV Project` (ou `xatlas`), garantindo bounds `[0,1]` e *gutter* (+ desfragmentação/reempacotamento de atlas para UVs neurais fragmentadas).
    - `bake_pbr_maps` — *bake* em Cycles (`high-to-low` com `cage_extrusion`), *color spaces* corretos e empacotamento `ORM`.
 5. **Qualidade, Preview e Exportação**
    - `asset_validate` — executa o *Quality Gate* completo (incluindo **distância de Hausdorff** entre *high-poly* e *LOD/low-poly* quando aplicável) e retorna relatório JSON com erros/alertas.
-   - `render_preview_views` — renderiza 4 ângulos canônicos (45°, 135°, 225°, 315°) em modo *Lit/Clay/Normals/UV* para autocrítica visual.
-   - `asset_export` — exporta `GLB` (e `FBX` opcional) já validado, nomeado e acompanhado de **`.provenance.json`**.
+   - `render_preview_views` — renderiza 4 ângulos canônicos (45°, 135°, 225°, 315°) em modo *Lit/Clay/Normals/UV* (+ modo opcional *Semantic/Blockout* e vista *"Asset Zoo"* em grade com escala métrica para kits/conjuntos) para autocrítica visual.
+   - `asset_export` — exporta `GLB` (e `FBX` opcional) já validado, nomeado e **sem poluir os objetos 3D com IDs/créditos**, mantendo tudo no sidecar **`.provenance.json`** (com filtro futuro *"Commercial use only"* e cache LRU sob demanda caso haja biblioteca de templates).
 
 ---
 
@@ -236,7 +240,7 @@ Em vez de depender somente de código `bpy` livre, o servidor MCP exporá **ferr
 
 ## 10. Referências Principais e Projetos Validados
 
-- **Padrões:** [Khronos Asset Creation Guidelines 2.0](https://www.khronos.org/blog/introducing-asset-creation-guidelines-2.0-siggraph-2025) · [3DC-Asset-Creation](https://github.com/KhronosGroup/3DC-Asset-Creation) · [Polycount Edge Padding](https://wiki.polycount.com/wiki/Edge_padding) · [OpenUSD Toolset](https://openusd.org/release/toolset.html) · [3MF Spec](https://3mf.io/spec/) · [Khronos KTX Guide](https://github.com/KhronosGroup/3D-Formats-Guidelines/blob/main/KTXDeveloperGuide.md)
+- **Padrões:** [Khronos Asset Creation Guidelines 2.0](https://www.khronos.org/blog/introducing-asset-creation-guidelines-2.0-siggraph-2025) · [3DC-Asset-Creation](https://github.com/KhronosGroup/3DC-Asset-Creation) · [Polycount Edge Padding](https://wiki.polycount.com/wiki/Edge_padding) · [OpenUSD Toolset](https://openusd.org/release/toolset.html) · [3MF Spec](https://3mf.io/spec/) · [Khronos KTX Guide](https://github.com/KhronosGroup/3D-Formats-Guidelines/blob/main/KTXDeveloperGuide.md) · [Unity — E-book para Level Designers (conceitual: blockout/UV2/nomenclatura)](https://unity.com/pt/blog/games/e-book-for-level-designers)
 - **Validadores e Otimização:** [glTF-Validator](https://github.com/KhronosGroup/glTF-Validator) · [glTF Asset Auditor](https://github.com/KhronosGroup/gltf-asset-auditor) · [glTF-Transform](https://github.com/donmccurdy/glTF-Transform) · [meshoptimizer](https://github.com/zeux/meshoptimizer) · [Trimesh](https://github.com/mikedh/trimesh) · [Open3D](https://github.com/isl-org/open3d) · [xatlas](https://github.com/jpcy/xatlas) · [Compressonator (MIT)](https://github.com/GPUOpen-Tools/compressonator)
 - **Ecossistema Blender & MCP:** [Blender 5.2 LTS Release Notes](https://developer.blender.org/docs/release_notes/5.2/) · [elithril/blender-kiln (MIT)](https://github.com/elithril/blender-kiln) · [arjun988/blender-skills (MIT)](https://github.com/arjun988/blender-skills) · [mcp-for-blender](https://github.com/ahujasid/mcp-for-blender) · [BlenderProc](https://github.com/DLR-RM/BlenderProc) · [Infinigen](https://github.com/princeton-vl/infinigen) · [web3d-asset-compiler](https://github.com/ARafaykhalid/web3d-asset-compiler) · [blender-python-toolkit](https://github.com/AleBrito124356/blender-python-toolkit) · [google/model-viewer (Apache-2.0)](https://github.com/google/model-viewer) · [build123d (Apache-2.0)](https://github.com/build123d/build123d)
 - **Modelos e Agentes IA 3D:** [Bingeljell/image-to-3dlab / AssetFurnace (Apache-2.0)](https://github.com/Bingeljell/image-to-3dlab) · [TRELLIS.2](https://github.com/microsoft/trellis.2) · [Hunyuan3D 2.1](https://github.com/tencent-hunyuan/hunyuan3d-2.1) · [PartCrafter](https://github.com/wgsxm/PartCrafter) · [TripoSR](https://github.com/vast-ai-research/triposr) · [LL3M](https://github.com/threedle/ll3m) · [SceneCraft](https://proceedings.mlr.press/v235/hu24g.html) · [BlenderLLM](https://github.com/FreedomIntelligence/BlenderLLM)
