@@ -1,0 +1,90 @@
+"""CLI entrypoint for MeshMind (`meshmind serve`, `meshmind profiles`, `meshmind check`, etc.)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from meshmind.blender_bridge import find_blender_executable
+from meshmind.gltf_check import inspect_glb
+from meshmind.mcp_server import MeshMindMCPServer
+from meshmind.profiles import list_profiles, load_profile
+from meshmind.security import DEFAULT_TOKEN_FILE, ExecutionPolicy, write_token_file
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="meshmind",
+        description="MeshMind — automated 3D asset generation and games_pc quality pipeline.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    serve = sub.add_parser("serve", help="Run the MeshMind MCP server over stdio.")
+    serve.add_argument(
+        "--allow-exec-python",
+        action="store_true",
+        help="Opt-in: enable blender_exec_python tool (disabled by default).",
+    )
+
+    sub.add_parser("profiles", help="List available target profiles.")
+
+    show_profile = sub.add_parser("profile", help="Print a profile JSON definition.")
+    show_profile.add_argument("name", nargs="?", default="games_pc")
+
+    sub.add_parser("doctor", help="Check local environment (Python, Blender worker).")
+
+    inspect = sub.add_parser("inspect-glb", help="Inspect a GLB 2.0 file.")
+    inspect.add_argument("path", type=Path)
+
+    init_token = sub.add_parser(
+        "init-token", help="Generate a 0600 local MCP authentication token file."
+    )
+    init_token.add_argument("--path", type=Path, default=DEFAULT_TOKEN_FILE)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = _build_parser()
+    args = parser.parse_args(argv)
+
+    if args.command == "serve":
+        policy = ExecutionPolicy(allow_exec_python=bool(args.allow_exec_python))
+        server = MeshMindMCPServer(policy=policy)
+        server.serve_stdio()
+        return 0
+
+    if args.command == "profiles":
+        print(json.dumps({"profiles": list_profiles()}, indent=2))
+        return 0
+
+    if args.command == "profile":
+        print(json.dumps(load_profile(args.name).raw, indent=2))
+        return 0
+
+    if args.command == "doctor":
+        blender_bin = find_blender_executable()
+        status = {
+            "python_version": sys.version.split()[0],
+            "blender_available": blender_bin is not None,
+            "blender_bin": blender_bin,
+            "profiles": list_profiles(),
+        }
+        print(json.dumps(status, indent=2))
+        return 0
+
+    if args.command == "inspect-glb":
+        print(json.dumps(inspect_glb(args.path).to_dict(), indent=2))
+        return 0
+
+    if args.command == "init-token":
+        path, _ = write_token_file(args.path)
+        print(json.dumps({"token_file": str(path), "mode": "0600"}, indent=2))
+        return 0
+
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

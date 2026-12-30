@@ -1,0 +1,148 @@
+{
+  "name": "games_pc",
+  "version": "1.0.0",
+  "description": "PC/Console game-ready assets following Khronos Asset Creation Guidelines 2.0, Polycount Wiki, and Unreal/Unity/Godot conventions.",
+  "units": {
+    "system": "metric",
+    "scale_length_meters": 1.0,
+    "blender_up_axis": "Z",
+    "export_up_axis": "Y",
+    "pivot_default": "bottom_center"
+  },
+  "geometry": {
+    "allow_ngons": false,
+    "allow_non_manifold": false,
+    "allow_zero_area_faces": false,
+    "allow_floaters": false,
+    "require_applied_scale": true,
+    "require_applied_rotation": true,
+    "scale_tolerance": 0.001,
+    "rotation_tolerance_rad": 0.001
+  },
+  "budgets": {
+    "prop_small": {
+      "tris_min": 100,
+      "tris_max": 1500,
+      "max_materials": 1,
+      "texture_resolutions": [512, 1024]
+    },
+    "prop_medium": {
+      "tris_min": 1000,
+      "tris_max": 6000,
+      "max_materials": 2,
+      "texture_resolutions": [1024, 2048]
+    },
+    "environment_large": {
+      "tris_min": 2000,
+      "tris_max": 15000,
+      "max_materials": 3,
+      "texture_resolutions": [1024, 2048]
+    },
+    "hero_prop": {
+      "tris_min": 5000,
+      "tris_max": 20000,
+      "max_materials": 2,
+      "texture_resolutions": [2048, 4096]
+    },
+    "character": {
+      "tris_min": 8000,
+      "tris_max": 30000,
+      "max_materials": 3,
+      "texture_resolutions": [2048, 4096]
+    },
+    "boss": {
+      "tris_min": 20000,
+      "tris_max": 60000,
+      "max_materials": 3,
+      "texture_resolutions": [2048, 4096]
+    }
+  },
+  "lods": {
+    "default_ratios": [1.0, 0.5, 0.25],
+    "screen_size_thresholds": {
+      "LOD0": 1.0,
+      "LOD1": 0.5,
+      "LOD2": 0.25,
+      "cull": 0.02
+    },
+    "collision_prefixes": {
+      "unreal": "UCX_",
+      "godot_convex": "-convcolonly",
+      "godot_static": "-colonly"
+    }
+  },
+  "uv": {
+    "required_map_name": "UVMap",
+    "lightmap_map_name": "UVMap_Lightmap",
+    "bounds_min": 0.0,
+    "bounds_max": 1.0,
+    "max_overlap_ratio": 0.02,
+    "texel_density_px_per_cm": {
+      "background": 5.12,
+      "baseline": 10.24,
+      "hero": 20.48
+    },
+    "padding_px": {
+      "512": { "edge": 4, "gutter": 8 },
+      "1024": { "edge": 8, "gutter": 16 },
+      "2048": { "edge": 16, "gutter": 32 },
+      "4096": { "edge": 32, "gutter": 64 }
+    }
+  },
+  "pbr": {
+    "workflow": "metallic_roughness",
+    "orm_packing": {
+      "R": "ao",
+      "G": "roughness",
+      "B": "metallic"
+    },
+    "color_spaces": {
+      "base_color": "sRGB",
+      "emissive": "sRGB",
+      "normal": "Non-Color",
+      "roughness": "Non-Color",
+      "metallic": "Non-Color",
+      "ao": "Non-Color",
+      "orm": "Non-Color",
+      "height": "Non-Color",
+      "opacity": "Non-Color"
+    },
+    "normal_convention": {
+      "default": "opengl",
+      "blender": "opengl",
+      "gltf": "opengl",
+      "godot": "opengl",
+      "unity": "opengl",
+      "unreal": "directx"
+    }
+  },
+  "naming": {
+    "max_length": 63,
+    "ascii_only": true,
+    "forbid_spaces": true,
+    "forbid_blender_suffix": true,
+    "prefixes": {
+      "static_mesh": "SM_",
+      "skeletal_mesh": "SK_",
+      "material": "M_",
+      "material_instance": "MI_",
+      "texture": "T_",
+      "collision": "UCX_"
+    },
+    "texture_suffixes": ["_BC", "_N", "_R", "_M", "_AO", "_ORM", "_E"]
+  },
+  "export": {
+    "primary_format": "glb",
+    "optional_formats": ["fbx"],
+    "gltf_y_up": true,
+    "apply_modifiers": true,
+    "embed_textures_glb": true,
+    "provenance_sidecar": true,
+    "roundtrip_verify": true
+  },
+  "preview": {
+    "angles_deg": [45, 135, 225, 315],
+    "resolution": [1024, 1024],
+    "modes": ["lit", "clay", "normals", "culling_magenta"]
+  }
+}

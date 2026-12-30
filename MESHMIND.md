@@ -1,6 +1,6 @@
 # MeshMind — Documento de Arquitetura e Especificação Técnica
 
-> **Status:** Planejamento / Especificação (nenhuma implementação da Fase 1 iniciada).  
+> **Status:** Fase 1 iniciada (núcleo MCP, perfil `games_pc`, segurança, proveniência, *Quality Gate*, inspeção GLB e worker Blender 5.2 LTS headless).  
 > **Última atualização:** 30/12/2026.
 
 ---

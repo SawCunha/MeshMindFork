@@ -1,0 +1,58 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "meshmind"
+version = "0.1.0"
+description = "Automated 3D asset generation and games_pc quality pipeline with MCP and isolated Blender 5.2 LTS worker."
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.11"
+authors = [
+    { name = "MeshMind Contributors" },
+]
+keywords = ["3d", "blender", "mcp", "gltf", "pbr", "gamedev", "pipeline"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Multimedia :: Graphics :: 3D Modeling",
+]
+dependencies = []
+
+[project.optional-dependencies]
+qa = [
+    "trimesh>=4.4",
+    "numpy>=1.26",
+    "scipy>=1.13",
+]
+mcp = [
+    "mcp>=1.2",
+]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.6",
+]
+
+[project.scripts]
+meshmind = "meshmind.__main__:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/meshmind"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra -q"
+markers = [
+    "blender: integration tests that require a local Blender executable",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "tests"]
