@@ -1,0 +1,105 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Virtual environments / package managers
+.venv/
+venv/
+env/
+ENV/
+.uv/
+
+# Secrets, environment & local MCP tokens
+.env
+.env.*
+!.env.example
+*.token
+*.key
+*.pem
+mcp_token*
+
+# Blender backups, caches & temporary renders
+*.blend1
+*.blend2
+*.blend@
+*.bphys
+*.vdb
+blendcache_*/
+__renders__/
+renders/
+previews/
+
+# AI model weights & checkpoints (never commit weights to the repo)
+models/
+weights/
+checkpoints/
+*.safetensors
+*.pt
+*.pth
+*.ckpt
+*.bin
+*.gguf
+*.onnx
+*.engine
+
+# Generated 3D assets & pipeline artifacts
+output/
+outputs/
+tmp/
+temp/
+scratch/
+*.glb
+*.gltf
+*.fbx
+*.obj
+*.mtl
+*.stl
+*.3mf
+*.usd
+*.usda
+*.usdc
+*.usdz
+*.ktx2
+*.provenance.json
+
+# Node / Web tooling (if added in Phase 3)
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# IDEs & editors
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS files
+.DS_Store
+Thumbs.db
+Desktop.ini

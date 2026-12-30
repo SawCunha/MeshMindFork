@@ -1,0 +1,19 @@
+MeshMind
+Copyright 2026 Mateus Fraga and MeshMind Contributors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Commercial Use & Third-Party Notices:
+- 3D assets generated or processed using MeshMind's default pipeline are free
+  for personal and commercial use. Every exported asset is intended to carry a
+  `.provenance.json` sidecar identifying the backend, parameters, and license
+  classification (`commercial_safe`).
+- This repository does NOT redistribute AI model weights. Users download any
+  optional neural backends (e.g., Pixal3D, TRELLIS.2, PartCrafter, TripoSR,
+  SF3D, Hunyuan3D) directly from their official sources under their respective
+  licenses and terms of use.
+- Default background-removal tooling must use permissive MIT alternatives
+  (BiRefNet-lite or rembg), NOT non-commercial models (e.g., BRIA RMBG-2.0).
+- No GPL/AGPL source code is copied into the MeshMind core. External GPL-3.0
+  tools (such as Blender and an optional PyMeshLab worker) are invoked strictly
+  as isolated CLI subprocesses and are not redistributed by this repository.
