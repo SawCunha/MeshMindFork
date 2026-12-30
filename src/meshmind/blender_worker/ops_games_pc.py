@@ -63,7 +63,7 @@ def _ensure_single_selection(obj: Any) -> None:
 def _set_color_space(image: Any, color_space: str) -> None:
     try:
         image.colorspace_settings.name = color_space
-    except Exception:
+    except (TypeError, ValueError, RuntimeError):
         image.colorspace_settings.name = "Non-Color" if color_space != "sRGB" else "sRGB"
 
 

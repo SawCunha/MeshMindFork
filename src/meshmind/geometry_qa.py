@@ -130,7 +130,7 @@ def detect_floaters(
             backend="unavailable",
             error="Optional dependency 'trimesh' is not installed (install with: uv pip install -e '.[qa]').",
         )
-    except Exception as exc:
+    except (OSError, ValueError, RuntimeError) as exc:
         return FloaterReport(available=True, backend="trimesh", error=f"{type(exc).__name__}: {exc}")
 
     parts = _split_components(mesh)
@@ -195,7 +195,7 @@ def compute_hausdorff_distance(
             backend="unavailable",
             error="Optional dependencies 'trimesh'/'numpy' are not installed.",
         )
-    except Exception as exc:
+    except (OSError, ValueError, RuntimeError) as exc:
         return HausdorffReport(available=True, backend="trimesh", error=f"{type(exc).__name__}: {exc}")
 
     pts_a, _ = mesh_a.sample(samples, return_index=True)
