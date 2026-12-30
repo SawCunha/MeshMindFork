@@ -43,6 +43,9 @@ class ProvenanceRecord:
     meshmind_version: str = __version__
     seed: int | None = None
     parameters: dict[str, Any] = field(default_factory=dict)
+    upstream_generator: str | None = None
+    upstream_version: str | None = None
+    upstream_script_sha256: str | None = None
     created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     notes: list[str] = field(default_factory=list)
 
@@ -67,6 +70,9 @@ def build_provenance(
     commercial_safe: bool | None = None,
     seed: int | None = None,
     parameters: dict[str, Any] | None = None,
+    upstream_generator: str | None = None,
+    upstream_version: str | None = None,
+    upstream_script_sha256: str | None = None,
     notes: list[str] | None = None,
 ) -> ProvenanceRecord:
     path = Path(asset_path)
@@ -90,6 +96,9 @@ def build_provenance(
         commercial_safe=safe,
         seed=seed,
         parameters=dict(parameters or {}),
+        upstream_generator=upstream_generator,
+        upstream_version=upstream_version,
+        upstream_script_sha256=upstream_script_sha256,
         notes=default_notes,
     )
 

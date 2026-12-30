@@ -15,6 +15,7 @@ from meshmind.gltf_check import inspect_glb
 from meshmind.profiles import list_profiles, load_profile
 from meshmind.provenance import write_provenance_for_asset
 from meshmind.quality_gate import validate_scene_report
+from meshmind.sculta_bridge import MINIMUM_RECOMMENDED_VERSION, ScultaBridge
 from meshmind.security import ExecutionPolicy, SecurityError
 
 MCP_PROTOCOL_VERSION = "2024-11-05"
@@ -45,9 +46,11 @@ class MeshMindMCPServer:
         *,
         bridge: BlenderBridge | None = None,
         policy: ExecutionPolicy | None = None,
+        sculta_bridge: ScultaBridge | None = None,
     ) -> None:
         self.policy = policy or ExecutionPolicy.from_env()
         self.bridge = bridge or BlenderBridge(policy=self.policy)
+        self.sculta = sculta_bridge or ScultaBridge()
         self._tools: dict[str, tuple[dict[str, Any], Callable[[dict[str, Any]], dict[str, Any]]]] = {}
         self._register_builtin_tools()
 
@@ -81,6 +84,33 @@ class MeshMindMCPServer:
                 "blender_bin": self.bridge.blender_bin,
                 "exec_python_enabled": self.policy.allow_exec_python,
             },
+        )
+        self._register(
+            _tool_spec(
+                "sculta_status",
+                "Check whether the optional Sculta CLI (v0.6.0+, MIT) is available for base-mesh prototyping.",
+            ),
+            lambda _args: {
+                "available": self.sculta.available,
+                "command": self.sculta.command,
+                "minimum_recommended_version": MINIMUM_RECOMMENDED_VERSION,
+            },
+        )
+        self._register(
+            _tool_spec(
+                "sculta_prototype_to_blender",
+                "Generate a strict watertight base mesh (.glb) with Sculta (MIT) and import/normalize it into Blender for finishing.",
+                {
+                    "script_path": {"type": "string"},
+                    "glb_out": {"type": "string"},
+                    "blend_out": {"type": "string"},
+                    "strict": {"type": "boolean", "default": True},
+                    "normalize_on_import": {"type": "boolean", "default": True},
+                    "pivot": {"type": "string", "default": "bottom_center"},
+                },
+                required=["script_path", "glb_out", "blend_out"],
+            ),
+            self._handle_sculta_prototype_to_blender,
         )
 
         # Scene & structured modeling
@@ -414,6 +444,33 @@ class MeshMindMCPServer:
                 "total_triangles": total_tris,
             }
 
+    def _handle_sculta_prototype_to_blender(self, args: dict[str, Any]) -> dict[str, Any]:
+        script_path = Path(args["script_path"])
+        glb_out = Path(args["glb_out"])
+        blend_out = Path(args["blend_out"])
+        res = self.sculta.eval_script(
+            script_path,
+            glb_out,
+            strict=bool(args.get("strict", True)),
+        )
+        if not res.ok or not res.output_path:
+            raise RuntimeError(res.error or "Sculta prototype generation failed.")
+        imp_data = self._run_worker(
+            "scene_import_mesh",
+            {
+                "path": res.output_path,
+                "blend_out": str(blend_out),
+                "normalize_on_import": bool(args.get("normalize_on_import", True)),
+                "pivot": str(args.get("pivot", "bottom_center")),
+            },
+        )
+        return {
+            "sculta_glb": res.output_path,
+            "script_sha256": res.script_sha256,
+            "blend_out": str(blend_out),
+            "imported_objects": imp_data.get("imported_objects", []),
+        }
+
     def _handle_asset_export(self, args: dict[str, Any]) -> dict[str, Any]:
         export_data = self._run_worker("asset_export", args)
         exported_path = Path(export_data["exported_path"])
@@ -429,10 +486,13 @@ class MeshMindMCPServer:
                 exported_path,
                 profile=str(args.get("profile", "games_pc")),
                 category=str(args.get("category", "prop_medium")),
-                backend="procedural_blender",
-                backend_version="blender-5.2-lts",
-                license_id="procedural-blender",
+                backend=str(args.get("backend", "procedural_blender")),
+                backend_version=str(args.get("backend_version", "blender-5.2-lts")),
+                license_id=str(args.get("license_id", "procedural-blender")),
                 seed=args.get("seed"),
+                upstream_generator=args.get("upstream_generator"),
+                upstream_version=args.get("upstream_version"),
+                upstream_script_sha256=args.get("upstream_script_sha256"),
             )
             export_data["provenance_path"] = str(sidecar)
         return export_data

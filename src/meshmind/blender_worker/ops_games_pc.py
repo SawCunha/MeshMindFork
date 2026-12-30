@@ -210,6 +210,24 @@ def op_scene_import_mesh(params: dict[str, Any]) -> dict[str, Any]:
     else:
         raise ValueError(f"Unsupported mesh format for import: {suffix}")
     imported = sorted(set(bpy.data.objects.keys()) - before)
+    if params.get("normalize_on_import", False):
+        pivot = str(params.get("pivot", "bottom_center")).lower()
+        for obj_name in imported:
+            obj = bpy.data.objects.get(obj_name)
+            if obj is None or obj.type != "MESH":
+                continue
+            _ensure_single_selection(obj)
+            bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
+            if pivot == "bottom_center":
+                bmin, bmax = _world_bbox(obj)
+                cx = (bmin.x + bmax.x) * 0.5
+                cy = (bmin.y + bmax.y) * 0.5
+                offset = Vector((cx, cy, bmin.z))
+                mesh = obj.data
+                for v in mesh.vertices:
+                    v.co -= obj.matrix_world.inverted().to_3x3() @ offset
+                obj.location = Vector((0.0, 0.0, 0.0))
+                mesh.update()
     _save_blend(params.get("blend_out"))
     return {"imported_objects": imported}
 

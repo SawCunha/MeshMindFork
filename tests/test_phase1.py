@@ -17,6 +17,7 @@ from meshmind.blender_bridge import BlenderBridge, find_blender_executable  # no
 from meshmind.geometry_qa import compute_hausdorff_distance, detect_floaters  # noqa: E402
 from meshmind.gltf_check import GltfFormatError, inspect_glb  # noqa: E402
 from meshmind.schemas import WorkerResult  # noqa: E402
+from meshmind.sculta_bridge import ScultaBridge, ScultaResult  # noqa: E402
 from meshmind.mcp_server import MeshMindMCPServer  # noqa: E402
 from meshmind.profiles import ProfileError, list_profiles, load_profile  # noqa: E402
 from meshmind.provenance import is_commercial_safe, write_provenance_for_asset  # noqa: E402
@@ -303,6 +304,65 @@ class TestMcpServerAndBridge(unittest.TestCase):
         bridge = BlenderBridge()
         with self.assertRaises(SecurityError):
             bridge.run("blender_exec_python", {"code": "result = 1"})
+
+    def test_sculta_bridge_and_mcp_handoff(self) -> None:
+        bridge_missing = ScultaBridge(command=[])
+        self.assertFalse(bridge_missing.available)
+
+        bridge_cmd = ScultaBridge(command=["sculta"])
+        args = bridge_cmd.build_eval_args(Path("base.sculta"), Path("base.glb"), strict=True)
+        self.assertEqual(args, ["sculta", "eval", "--strict", "--out", "base.glb", "base.sculta"])
+
+        class FakeSculta:
+            available = True
+            command = ["sculta"]
+
+            def eval_script(self, script_path: Path, output_path: Path, *, strict: bool = True) -> ScultaResult:
+                output_path.write_bytes(_make_minimal_glb({"asset": {"version": "2.0"}}))
+                return ScultaResult(
+                    ok=True,
+                    output_path=str(output_path),
+                    script_sha256="deadbeef",
+                )
+
+        class FakeBlender:
+            available = True
+            blender_bin = "fake-blender"
+
+            def __init__(self) -> None:
+                self.calls: list[tuple[str, dict]] = []
+
+            def run(self, command: str, params: dict | None = None) -> WorkerResult:
+                self.calls.append((command, dict(params or {})))
+                return WorkerResult(ok=True, command=command, data={"imported_objects": ["SM_Part"]})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "part.sculta"
+            script.write_text("box(1, 1, 1)", encoding="utf-8")
+            glb_out = Path(tmp) / "part.glb"
+            blend_out = Path(tmp) / "part.blend"
+
+            fake_blender = FakeBlender()
+            server = MeshMindMCPServer(
+                bridge=fake_blender,  # type: ignore[arg-type]
+                sculta_bridge=FakeSculta(),  # type: ignore[arg-type]
+            )
+            status = server.call_tool("sculta_status", {})
+            self.assertTrue(status["available"])
+            self.assertEqual(status["minimum_recommended_version"], "0.6.0")
+
+            handoff = server.call_tool(
+                "sculta_prototype_to_blender",
+                {
+                    "script_path": str(script),
+                    "glb_out": str(glb_out),
+                    "blend_out": str(blend_out),
+                },
+            )
+            self.assertEqual(handoff["script_sha256"], "deadbeef")
+            self.assertEqual(handoff["imported_objects"], ["SM_Part"])
+            self.assertEqual(fake_blender.calls[0][0], "scene_import_mesh")
+            self.assertTrue(fake_blender.calls[0][1]["normalize_on_import"])
 
     @unittest.skipUnless(find_blender_executable(), "Blender executable not installed")
     def test_blender_worker_smoke(self) -> None:
