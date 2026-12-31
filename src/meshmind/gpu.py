@@ -8,12 +8,14 @@ The system frees it when the process that has it ends, even by a crash.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import shutil
 import subprocess
+import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -22,6 +24,7 @@ BUSY_EXIT_CODE = 75
 # Programs that are on the card only when a model is loaded.
 AI_PROGRAMS = re.compile(r"ollama|llama|lm.?studio|koboldcpp|vllm|comfyui|^python", re.IGNORECASE)
 MODEL_MB = 512
+POLL_SECONDS = 2.0
 _held: list[int] = []
 
 
@@ -117,14 +120,39 @@ def _describe(note: dict[str, Any]) -> str:
 
 
 @contextmanager
-def turn(model: str) -> Iterator[None]:
-    """Have the card for one model, or raise GpuBusy. Nothing is closed by force."""
+def turn(model: str, wait_seconds: float = 0, tell: Callable[[str], None] | None = None) -> Iterator[None]:
+    """Wait for the card, have it for one model, and give it back. GpuBusy when the wait was not enough.
+
+    Nothing is closed by force. `tell` hears once why it is waiting.
+    """
+    until = time.monotonic() + wait_seconds
+    while True:
+        one = _one_turn(model)
+        try:
+            one.__enter__()
+            break
+        except GpuBusy as exc:
+            if tell is not None:
+                tell(str(exc))
+                tell = None
+            left = until - time.monotonic()
+            if left <= 0:
+                raise
+            time.sleep(min(POLL_SECONDS, left))
+    try:
+        yield
+    finally:
+        one.__exit__(None, None, None)
+
+
+@contextmanager
+def _one_turn(model: str) -> Iterator[None]:
     path = lock_path()
     handle = _take(path)
     if handle is None:
         raise GpuBusy(
             f"The video card is in use by {_describe(_note(path))}. One AI model runs at a time, so that they do not "
-            "run out of memory. Wait for it to end and call again. Do not start another one by another way."
+            "run out of memory or freeze the computer. Wait for it to end. Do not start another one by another way."
         )
     try:
         _write_note(path, model=model, started=time.time())
@@ -132,7 +160,7 @@ def turn(model: str) -> Iterator[None]:
         if others:
             listed = ", ".join(f"{o['program']} (process {o['pid']})" for o in others)
             raise GpuBusy(
-                f"There is another AI model open on the video card: {listed}. Ask the user to close it, and call again. "
+                f"There is another AI model open on the video card: {listed}. Wait for it to end or, if it is idle, ask the user to close it. "
                 "Do not close it yourself."
             )
         _held.append(handle)
@@ -183,9 +211,9 @@ def status() -> dict[str, Any]:
     }
 
 
-def run(model: str, command: list[str]) -> int:
+def run(model: str, command: list[str], wait_seconds: float = math.inf) -> int:
     """A model that MeshMind does not know how to call, in the same line as the others."""
-    with turn(model):
+    with turn(model, wait_seconds, tell=lambda why: print(f"Waiting. {why}", file=sys.stderr, flush=True)):
         process = subprocess.Popen(command, **popen_options())
         started(process)
         return process.wait()

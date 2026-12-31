@@ -224,7 +224,7 @@ class NeuralRegistry:
             items.append(entry)
         return items
 
-    def generate(self, request: NeuralRequest) -> NeuralResult:
+    def generate(self, request: NeuralRequest, *, wait_seconds: float = 0) -> NeuralResult:
         spec = self.get_spec(request.backend_id)
         bg_remover = validate_background_remover(request.background_remover)
 
@@ -286,7 +286,7 @@ class NeuralRegistry:
             extra=dict(request.extra),
         )
         try:
-            with gpu.turn(spec.name):
+            with gpu.turn(spec.name, wait_seconds):
                 low = gpu.low_memory(spec.vram_gb)
                 if low:
                     warnings.append(low)

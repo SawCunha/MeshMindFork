@@ -25,7 +25,7 @@ from pathlib import Path
 PREFIX = "mcp__meshmind__"
 KEEP_SESSIONS = 20
 MODELS = re.compile(
-    r"kimodo|unirig|skintokens|partcrafter|trellis|triposr|triposg|pixal3d|hunyuan|stable-fast-3d|sf3d|comfyui|inference\w*\.py", re.I
+    r"kimodo|unirig|skintokens|partcrafter|trellis|triposr|triposg|pixal3d|hunyuan|stable-fast-3d|sf3d|comfyui|rembg|inference\w*\.py", re.I
 )
 LIMITS = "limits"  # key of the state: the limits each file was checked with
 BAD_RIG = "failed the skeleton check: "
@@ -113,7 +113,7 @@ def opens_a_model(words: list[str]) -> bool:
     name, rest = program(words), words[1:]
     if name == "ollama":
         return rest[:1] == ["run"]
-    if not re.match(r"python|uv$|kimodo|unirig", name) or {"meshmind", "pip", "--help", "-h"} & set(rest):
+    if not re.match(r"python|uv$|uvx$|kimodo|unirig|rembg", name) or {"meshmind", "pip", "--help", "-h"} & set(rest):
         return False
     script = next((w for w in rest if w.endswith(".py")), "")
     module = rest[rest.index("-m") + 1] if "-m" in rest[:-1] else ""
@@ -162,9 +162,10 @@ def guard(event: dict) -> dict | None:
         for call in calls(str(args.get("command", ""))):
             if opens_a_model(call):
                 return ask(
-                    "ask",
-                    "This opens an AI model without waiting for its turn on the video card. Two at once run out of "
-                    "memory. Call gpu_status, and start the command with its run_prefix.",
+                    "deny",
+                    "This opens an AI model without looking whether another one has the video card. Two at once run out "
+                    "of memory and can freeze the computer. Call gpu_status and put its run_prefix before this command: "
+                    "it waits for the other to end. Run it in the background, since it can take long.",
                 )
             if program(call) != "blender":
                 continue
@@ -188,6 +189,11 @@ def track(event: dict) -> dict | None:
             f"Open {result['preview']} and look at it. Then show it to the user with the measures and "
             "the page of model_viewer, and wait for "
             "approval of the shape before UV and bake, unless they asked to go straight to the end."
+        )
+    elif tool == "neural_generate_asset" and result.get("state") == "waiting":
+        note = (
+            "Another AI model has the video card. Do work that needs no model, and call again with the same arguments. "
+            "Do not start this or any other model by another way."
         )
     elif tool == "neural_generate_asset" and result.get("ok"):
         note = (

@@ -79,12 +79,45 @@ class TestOneModelAtATime(unittest.TestCase):
         self.assertIn("'Kimodo'", result.error)
         self.assertTrue(result.metadata["gpu_busy"])
         self.assertFalse((self.dir / "ran").exists())
-        done = subprocess.run([sys.executable, "-m", "meshmind", "gpu", "run", "--name", "X", "--", sys.executable, "-c", ""], capture_output=True, check=False)
+        done = subprocess.run([sys.executable, "-m", "meshmind", "gpu", "run", "--name", "X", "--wait", "0", "--", sys.executable, "-c", ""], capture_output=True, check=False)
         self.assertEqual(done.returncode, gpu.BUSY_EXIT_CODE)
         self.stop(first)
         self.assertIsNone(gpu.status()["running"])
         self.generate()
         self.assertTrue((self.dir / "ran").exists())
+
+    def test_the_next_model_waits_and_then_runs(self) -> None:
+        first, done = self.model("First"), self.dir / "second"
+        second = subprocess.Popen(
+            [sys.executable, "-m", "meshmind", "gpu", "run", "--name", "Second", "--", sys.executable, "-c",
+             "import pathlib, sys; pathlib.Path(sys.argv[1]).touch()", str(done)],
+            stderr=subprocess.PIPE, text=True,
+        )
+        self.assertIn("'First'", second.stderr.readline())
+        self.assertFalse(done.exists())
+        self.stop(first)
+        second.communicate(timeout=20)
+        self.assertEqual((second.returncode, done.exists()), (0, True))
+
+    def test_two_at_the_same_time_never_overlap(self) -> None:
+        log = self.dir / "log"
+        code = "import sys, time; f = open(sys.argv[1], 'a', buffering=1); f.write('in\\n'); time.sleep(0.4); f.write('out\\n')"
+        command = [sys.executable, "-m", "meshmind", "gpu", "run", "--name", "X", "--", sys.executable, "-c", code, str(log)]
+        for process in [subprocess.Popen(command, stderr=subprocess.DEVNULL) for _ in range(4)]:
+            self.assertEqual(process.wait(timeout=60), 0)
+        self.assertEqual(log.read_text().split(), ["in", "out"] * 4)
+
+    def test_the_tool_waits_before_answering(self) -> None:
+        self.model("First")
+        with mock.patch.dict(os.environ, {"MESHMIND_TRIPOSR_CMD": f'["{Path(sys.executable).as_posix()}"]'}):
+            server = MeshMindMCPServer()
+        (self.dir / "a.png").write_bytes(b"x")
+        began = time.monotonic()
+        answer = server.call_tool("neural_generate_asset", {
+            "backend_id": "triposr", "image_path": str(self.dir / "a.png"), "output_path": str(self.dir / "o.glb"), "wait_seconds": 1,
+        })
+        self.assertEqual((answer["state"], answer["ok"]), ("waiting", False))
+        self.assertGreaterEqual(time.monotonic() - began, 1)
 
     @unittest.skipIf(os.name == "nt", "signals of Linux and macOS")
     def test_a_model_that_outlives_its_server_keeps_the_card(self) -> None:

@@ -59,7 +59,7 @@ The format is settled here, because stage 3 already exports: for Unity, the tabl
 
 **Continue the same subagent** when the tool allows sending it a message: it still remembers the script and what was tried. Otherwise call a new one with the sheet and the current files.
 
-One asset has one builder at a time, because two would write in the same `.blend`. Different assets can run in parallel, each with its own sheet and folder. **The exception is the video card:** only one AI model runs at a time. Send the assets that need a neural backend one after the other, and let the others go on meanwhile.
+One asset has one builder at a time, because two would write in the same `.blend`. Different assets can run in parallel, each with its own sheet and folder. **The exception is the video card:** only one AI model runs at a time, or the computer may freeze. Send the assets that need a neural backend one after the other, each after the `STATUS` of the one before, and let the rest go on meanwhile. `meshmind:gpu_status` shows whether another conversation has a model open: wait for it too.
 
 ### The two stops
 

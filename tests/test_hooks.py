@@ -58,12 +58,16 @@ class TestHooks(unittest.TestCase):
 
     def test_a_model_outside_the_line_asks(self) -> None:
         for command in ("python scripts/inference_partcrafter.py --image x", "cd U && uv run python -m kimodo.scripts.generate 'walk'",
-                        ".venv/bin/python /opt/TRELLIS.2/app.py", "ollama run llama3", "kimodo_gen 'a man walks'"):
-            self.assertEqual(self.decision("Bash", command=command), "ask", command)
+                        ".venv/bin/python /opt/TRELLIS.2/app.py", "ollama run llama3", "kimodo_gen 'a man walks'", "rembg i a.png b.png"):
+            self.assertEqual(self.decision("Bash", command=command), "deny", command)
         for command in ("python -m meshmind gpu run --name Kimodo -- kimodo_gen x", "pip install unirig", "ollama list",
                         "python -m pip install kimodo", "git clone https://github.com/VAST-AI-Research/UniRig",
                         "python report.py --title kimodo", "python inference.py --help"):
             self.assertIsNone(self.decision("Bash", command=command), command)
+
+    def test_waiting_for_the_card_is_not_a_result(self) -> None:
+        note = self.track("neural_generate_asset", {}, {"ok": False, "state": "waiting"})["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("same arguments", note)
 
     def test_exported_asset_without_gate_comes_back_once(self) -> None:
         (self.dir / "a.glb").write_bytes(b"x")

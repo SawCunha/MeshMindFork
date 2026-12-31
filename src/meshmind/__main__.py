@@ -50,8 +50,9 @@ def _build_parser() -> argparse.ArgumentParser:
     card = sub.add_parser("gpu", help="One AI model on the video card at a time.")
     card_actions = card.add_subparsers(dest="action", required=True)
     card_actions.add_parser("status", help="Which model has the card.")
-    card_run = card_actions.add_parser("run", help="Run a model only when the card is free: gpu run --name Kimodo -- COMMAND")
+    card_run = card_actions.add_parser("run", help="Wait for the card, and then run a model: gpu run --name Kimodo -- COMMAND")
     card_run.add_argument("--name", required=True)
+    card_run.add_argument("--wait", type=float, default=float("inf"), metavar="SECONDS", help="Give up after this long (default: never).")
     card_run.add_argument("argv", nargs=argparse.REMAINDER)
 
     init_token = sub.add_parser(
@@ -97,7 +98,7 @@ def main(argv: list[str] | None = None) -> int:
         if not command:
             parser.error("gpu run needs a command after --")
         try:
-            return gpu.run(args.name, command)
+            return gpu.run(args.name, command, args.wait)
         except gpu.GpuBusy as exc:
             print(exc, file=sys.stderr)
             return gpu.BUSY_EXIT_CODE

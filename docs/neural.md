@@ -34,10 +34,10 @@ O comando aceita `{image}`, `{prompt}`, `{seed}`, `{output}` (o `.glb` a escreve
 
 Dois modelos abertos juntos não cabem em 8 GB de memória de vídeo. Por isso o MeshMind só abre um de cada vez:
 
-- `neural_generate_asset` recusa enquanto outro modelo estiver rodando, mesmo em outra conversa ou outro agente. Quando o modelo termina ou trava, a vez é liberada.
-- Um modelo seu que já esteja aberto na placa, como no Ollama ou no ComfyUI, também faz o MeshMind recusar e pedir que você feche. Ele nunca fecha um programa seu.
+- Antes de abrir um modelo, `neural_generate_asset` confere se outro agente ou outra conversa já abriu um, e espera ele terminar. Depois de `wait_seconds` (padrão: 45) ele responde `waiting`, sem abrir nada, e o agente chama de novo. Quando o modelo termina ou trava, a vez é liberada.
+- Ele também espera um modelo aberto por você na placa, como no Ollama ou no ComfyUI. Se estiver parado, o agente pede que você feche. O MeshMind nunca fecha um programa seu.
 - `gpu_status` mostra quem está usando a placa e quanta memória está livre.
-- Para um modelo sem ferramenta no MeshMind, use a mesma fila: `meshmind gpu run --name Kimodo -- COMANDO`.
+- Para um modelo sem ferramenta no MeshMind, use a mesma fila: `meshmind gpu run --name Kimodo -- COMANDO`. Ele espera a placa ficar livre e então abre o modelo. No Claude Code, o hook bloqueia os modelos conhecidos abertos pelo terminal fora da fila.
 
 Os programas abertos e a memória vêm do `nvidia-smi`. Sem ele, como em placas AMD, só a fila funciona. Tem mais de uma placa? `MESHMIND_GPU_CHECK=off` desliga a procura por outros programas, e a fila continua.
 

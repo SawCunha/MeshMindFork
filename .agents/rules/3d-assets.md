@@ -10,5 +10,5 @@ globs: "**/*.sculta, **/*.blend, **/*.glb, **/*.fbx, **/*.provenance.json"
 - Show the user the shape before spending time on UV and bake. In a `.sculta` script, name every part that must exist: a list, or a name that starts with `_`, is left out.
 - `.blend`, `.glb` and `.fbx` are binary: change them with the MeshMind tools, never as text.
 - Do not edit `.provenance.json` by hand. A mesh from outside is not cleared for commercial use until its license is given in `license_id`.
-- One AI model on the video card at a time. Refused because the card is in use? Wait, or ask the user to close what is open.
+- One AI model on the video card at a time. Before opening one, look at `gpu_status`. If an agent, another conversation or the user has one open, wait for it to end.
 - An asset is ready when `asset_validate` passed on the exported file, not when the export ended.

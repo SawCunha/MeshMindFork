@@ -19,7 +19,12 @@ The official Pixal3D and TRELLIS.2 also write the GLB with a library that is not
 
 Preview with `meshmind:render_preview_views` in `clay` and in `lit`. The front of the object looks to -Y, which is `angles_deg: [270]`. Look at the back and the underside: that is where it goes wrong. A bad shape is not fixed by finishing: try another `seed`, or a better picture. Three attempts, and then show the best one and say what is wrong.
 
-**One model at a time.** The video card holds one AI model, and MeshMind refuses a second one, even from another conversation. Refused? Wait, look at `meshmind:gpu_status`, and call again when `free_for_a_model` is true. When the answer names a program of the user, such as Ollama or ComfyUI, ask the user to close it. Never close it yourself, and never start a generator by another way.
+**One model at a time.** Two AI models together fill the memory of the video card and can freeze the computer.
+
+- Before generating, look at `meshmind:gpu_status`. Another agent, another conversation or the user may already have a model open.
+- Taken? `meshmind:neural_generate_asset` waits for the other to end. If it answers `state: waiting`, nothing was started: call again with the same arguments, as many times as needed.
+- The other one is a program of the user, such as Ollama or ComfyUI, and it is idle? Ask the user to close it. Never close it yourself.
+- Never start a generator by another way to skip the wait. A tool without a MeshMind command goes after the `run_prefix` of `meshmind:gpu_status`, which waits too. That includes `rembg`.
 
 To compare attempts, `meshmind:neural_perceptual_check` between the picture and the render of the same view. Higher `silhouette_iou` is closer. It does not say that the result is good.
 

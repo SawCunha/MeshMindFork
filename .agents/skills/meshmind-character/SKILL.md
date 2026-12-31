@@ -51,12 +51,12 @@ FBX is not read by the check. For an FBX delivery, export a GLB of the same scen
 
 ## AI models: one at a time
 
-A skeleton, a clip and a mesh may each come from a different model. They run **one after the other**: load one, save its result, let it close, and only then open the next. Two together do not fit in 8 GB of video memory.
+A skeleton, a clip and a mesh may each come from a different model. They run **one after the other**: look whether one is open, wait for it to end, load yours, save its result, let it close. Two together do not fit in 8 GB of video memory, and can freeze the computer. It makes no difference who opened the first: you, a subagent, another conversation or the user.
 
-- `meshmind:neural_generate_asset` already waits its turn and refuses while another model is open.
-- Kimodo, UniRig and others have no tool here. Look at `meshmind:gpu_status`, and start their command with its `run_prefix`, which puts them in the same line.
+- `meshmind:neural_generate_asset` waits its turn. `state: waiting` means that nothing was started: call again with the same arguments.
+- Kimodo, UniRig and others have no tool here. Look at `meshmind:gpu_status`, and put its `run_prefix` before their command: it waits for the card and then starts. Run it in the background.
 - Close servers and demo pages when done: a model that is open and idle still holds the memory.
-- A program of the user has the card? Ask the user to close it. Never do it yourself.
+- A program of the user has the card and is idle? Ask the user to close it. Never do it yourself.
 - Subagents may prepare different parts at the same time, but only one of them may be using a model.
 
 ## How sure each statement is

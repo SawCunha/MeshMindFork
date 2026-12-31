@@ -25,14 +25,14 @@ Primeira parte: a pesquisa sobre personagens entra na skill, e o esqueleto passa
 
 **Um modelo de IA por vez na placa de vídeo**
 
-- `neural_generate_asset` recusa enquanto outro modelo estiver aberto, mesmo em outra conversa. A vez é liberada quando o modelo termina, inclusive se ele travar.
-- Reconhece também modelos abertos por você, como no Ollama ou no ComfyUI, e pede que você feche.
+- Antes de abrir um modelo, `neural_generate_asset` confere se outro agente ou outra conversa já abriu um e **espera ele terminar**. A vez é liberada quando o modelo termina, inclusive se ele travar.
+- Reconhece também modelos abertos por você, como no Ollama ou no ComfyUI. Espera, e pede que você feche se estiver parado.
 - `gpu_status` mostra quem usa a placa, e `meshmind gpu run` põe na mesma fila os modelos sem ferramenta no MeshMind, como o Kimodo e o UniRig.
 
 **Rules e hooks**
 
 - Rule `characters.md`.
-- Um modelo de IA aberto pelo terminal, fora da fila, pede confirmação.
+- Um modelo de IA conhecido, aberto pelo terminal fora da fila, é bloqueado, e o agente recebe o comando certo.
 - Os hooks perguntam antes de aumentar um limite combinado, cobram um esqueleto reprovado e lembram que o do FBX precisa ser conferido em um GLB.
 
 ## 0.4.1

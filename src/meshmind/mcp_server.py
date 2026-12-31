@@ -190,10 +190,15 @@ class MeshMindMCPServer:
                 "adapter plugin. Enforces MIT background removal (birefnet-lite/rembg) and explicit "
                 "opt-in for restricted backends (sf3d, hunyuan3d). Pass a picture with a transparent "
                 "background: some backends remove it with a non-commercial model. Generated meshes must still pass "
-                "through the Blender repair/retopo/UV/bake/Quality Gate pipeline. Refused while another AI model has "
-                "the video card.",
+                "through the Blender repair/retopo/UV/bake/Quality Gate pipeline. If another AI model has the video "
+                "card, it waits for it to end, and answers state: waiting when wait_seconds was not enough.",
                 {
                     "backend_id": {"type": "string", "default": "pixal3d"},
+                    "wait_seconds": {
+                        "type": "number",
+                        "default": 45,
+                        "description": "How long to wait for another AI model to leave the video card before answering.",
+                    },
                     "output_path": {"type": "string"},
                     "image_path": {"type": "string"},
                     "prompt": {"type": "string"},
@@ -1020,8 +1025,11 @@ class MeshMindMCPServer:
             # Only a real true: the text "false" is also true for bool().
             accept_restricted_license=args.get("accept_restricted_license") is True,
         )
-        result = self.neural.generate(req)
+        result = self.neural.generate(req, wait_seconds=min(600.0, max(0.0, float(args.get("wait_seconds", 45)))))
         payload = result.to_dict()
+        if result.metadata.get("gpu_busy"):
+            payload["state"] = "waiting"
+            payload["next"] = "Call again with the same arguments until the card is free. Nothing was started."
         payload["next_pipeline_steps"] = []
         if not result.ok or not result.output_path:
             return payload

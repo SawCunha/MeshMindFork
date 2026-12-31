@@ -12,5 +12,5 @@ globs: "**/SK_*"
 - Clothes, body and clips share the same skeleton and the same rest pose.
 - A rigid part that moves is a separate object with the pivot where it turns, not a bone.
 - Creating skeletons, weights, clothes, fur and clips has no tool here yet. Say so before starting.
-- One AI model on the video card at a time: `gpu_status` before opening one, and `run_prefix` for those without a MeshMind tool.
+- One AI model on the video card at a time: look at `gpu_status`, wait for the one that is open to end, and use `run_prefix` for those without a MeshMind tool.
 - Numbers do not show how a body bends. Without somebody looking at the poses, write "not checked".
