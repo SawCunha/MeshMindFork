@@ -167,7 +167,79 @@ def backup_if_modified(dest: pathlib.Path, prev_hash: str | None, state_dir: pat
     return True
 
 
-def check_dependencies() -> None:
+def detect_missing_deps() -> dict[str, bool]:
+    """Return mapping of dependency name -> True when missing."""
+    py_bin = ROOT / ".venv" / "bin" / "python"
+    missing: dict[str, bool] = {}
+    if py_bin.is_file():
+        res = subprocess.run(
+            [
+                str(py_bin),
+                "-c",
+                (
+                    "import importlib.util, json, shutil\n"
+                    "data = {p: importlib.util.find_spec(p) is None for p in ('trimesh','numpy','scipy','open3d','mcp')}\n"
+                    "for t in ('blender','gltf-validator','sculta','npx'): data[t] = shutil.which(t) is None\n"
+                    "print(json.dumps(data))"
+                ),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            return json.loads(res.stdout.strip())
+    for pkg in ("trimesh", "numpy", "scipy", "open3d", "mcp"):
+        missing[pkg] = importlib.util.find_spec(pkg) is None
+    for tool in ("blender", "gltf-validator", "sculta", "npx"):
+        missing[tool] = shutil.which(tool) is None
+    return missing
+
+
+def install_missing_dependencies(
+    target: pathlib.Path,
+    *,
+    dry_run: bool,
+    with_mcp: bool = False,
+    with_open3d: bool = False,
+    with_blender: bool = False,
+    with_gltf_validator: bool = False,
+) -> None:
+    """Install missing core/QA dependencies automatically when possible."""
+    missing = detect_missing_deps()
+    need_python_qa = any(missing.get(k, True) for k in ("trimesh", "numpy", "scipy"))
+    need_gltf = with_gltf_validator or (missing.get("gltf-validator", False) and not missing.get("npx", True))
+    need_setup = need_python_qa or need_gltf or with_mcp or with_open3d or with_blender
+
+    if not need_setup:
+        print("==> Todas as dependências automáticas já estão instaladas.")
+        return
+
+    setup_cmd = [str(SETUP_ENV)]
+    if with_mcp:
+        setup_cmd.append("--with-mcp")
+    if with_open3d:
+        setup_cmd.append("--with-open3d")
+    if with_blender:
+        setup_cmd.append("--with-blender")
+    if need_gltf:
+        setup_cmd.append("--with-gltf-validator")
+
+    print(f"==> Instalando dependências que faltam: {' '.join(setup_cmd)}")
+    if not dry_run:
+        if SETUP_ENV.is_file() and (ROOT / "pyproject.toml").is_file():
+            res = subprocess.run(setup_cmd, check=False)
+            if res.returncode != 0:
+                print("    [AVISO] setup_env.sh retornou erro; verifique a saída acima.")
+        else:
+            print("    [AVISO] setup_env.sh/pyproject.toml não encontrado neste pacote.")
+
+    still_missing = detect_missing_deps() if not dry_run else missing
+    if still_missing.get("blender"):
+        print("    [NOTA] Blender não encontrado: instale Blender 5.2+ LTS ou defina BLENDER_BIN.")
+    if still_missing.get("sculta"):
+        print("    [NOTA] sculta CLI opcional não encontrado (fallback: npx -y sculta-3d).")
+def print_dependencies() -> None:
     print("==> Dependências das skills")
     py_bin = ROOT / ".venv" / "bin" / "python"
     if py_bin.is_file():
@@ -209,7 +281,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--sem-rules", action="store_true", help="Não copia as rules.")
     parser.add_argument("--com-rules", action="store_true", help="Força cópia das rules.")
     parser.add_argument("--sim", action="store_true", help="Modo não interativo.")
-    parser.add_argument("--install-deps", action="store_true", help="Roda scripts/setup_env.sh.")
+    parser.add_argument("--install-deps", action="store_true", help="Força execução de scripts/setup_env.sh.")
+    parser.add_argument("--sem-deps", action="store_true", help="Não tenta instalar dependências automaticamente.")
     parser.add_argument("--with-mcp", action="store_true")
     parser.add_argument("--with-open3d", action="store_true")
     parser.add_argument("--with-blender", action="store_true")
@@ -236,22 +309,18 @@ def main(argv: list[str] | None = None) -> int:
             print(f"    Instalação registrada: v{state.get('version')} para {', '.join(state.get('agents', []))}")
         else:
             print("    Nenhuma instalação externa registrada (.meshmind-skills/install.json ausente).")
-        check_dependencies()
+        print_dependencies()
         return 0
 
-    if args.install_deps or args.with_mcp or args.with_open3d or args.with_blender or args.with_gltf_validator:
-        setup_cmd = [str(SETUP_ENV)]
-        for flag, enabled in (
-            ("--with-mcp", args.with_mcp),
-            ("--with-open3d", args.with_open3d),
-            ("--with-blender", args.with_blender),
-            ("--with-gltf-validator", args.with_gltf_validator),
-        ):
-            if enabled:
-                setup_cmd.append(flag)
-        print(f"==> Instalando dependências: {' '.join(setup_cmd)}")
-        if not args.simular:
-            subprocess.run(setup_cmd, check=True)
+    if not args.remover and not args.sem_deps:
+        install_missing_dependencies(
+            target,
+            dry_run=args.simular,
+            with_mcp=args.with_mcp,
+            with_open3d=args.with_open3d,
+            with_blender=args.with_blender,
+            with_gltf_validator=args.with_gltf_validator,
+        )
 
     prev_state: dict = json.loads(state_file.read_text(encoding="utf-8")) if state_file.is_file() else {}
     if args.remover:
@@ -275,8 +344,8 @@ def main(argv: list[str] | None = None) -> int:
     include_rules = True if args.com_rules else (False if args.sem_rules else prev_state.get("include_rules", True))
 
     if target == ROOT and not args.para:
-        print(f"    Modo workspace local (skills e rules já residem em .agents/).")
-        check_dependencies()
+        print("    Modo workspace local (skills e rules já residem em .agents/).")
+        print_dependencies()
         return 0
 
     print(f"    Agentes selecionados: {', '.join(chosen_agents)} | rules: {include_rules} | simular: {args.simular}")
@@ -352,7 +421,7 @@ def main(argv: list[str] | None = None) -> int:
         }
         state_file.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
 
-    check_dependencies()
+    print_dependencies()
     print("==> Concluído.")
     return 0
 

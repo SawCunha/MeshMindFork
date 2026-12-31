@@ -40,6 +40,7 @@ INCLUDED_ITEMS = [
     "install.sh",
     "install.ps1",
     "pyproject.toml",
+    "src",
     "profiles",
     "examples",
     "docs",

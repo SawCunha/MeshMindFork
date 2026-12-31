@@ -28,7 +28,7 @@ sh install.sh [PASTA] [opções]
 | `--conferir` | Valida skills/rules e dependências, sem mudar nada |
 | `--remover` | Desfaz a instalação e limpa o bloco marcado |
 | `--sem-rules` / `--com-rules` | Oculta ou força a cópia das rules |
-| `--install-deps` | Roda `scripts/setup_env.sh` para instalar o ambiente Python/QA |
+| `--sem-deps` | Pula a instalação automática de dependências faltantes |
 | `--with-mcp`, `--with-open3d`, `--with-blender`, `--with-gltf-validator` | Extras opcionais encaminhados ao `setup_env.sh` |
 
 ## Como atualizar
