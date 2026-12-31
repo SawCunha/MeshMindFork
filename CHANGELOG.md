@@ -2,15 +2,29 @@
 
 ## 0.5.0
 
-Primeira parte: a pesquisa sobre personagens entra na skill, e o esqueleto passa a ser conferido de verdade.
+Personagens, criaturas e partes que se movem: skill, ferramentas e conferência.
 
 **Skill nova: `meshmind-character`**
 
 - Guia personagens e criaturas de **qualquer animal, estilo e engine**. Animal, estilo e engine são perguntas da ficha, nunca um padrão.
-- Referências por assunto: corpo e regiões, polígonos, esqueleto e pesos, roupas que trocam, tecido, pelo, animações, partes que se movem, diferenças entre engines, fontes e licenças. Há uma ficha preenchida como exemplo.
+- Referências por assunto: corpo e regiões, polígonos, esqueleto e pesos, roupas que trocam, tecido, pelo, animações, modelos de IA, partes que se movem, engines, fontes e licenças. Há uma ficha preenchida como exemplo.
 - Cada afirmação diz se vem de uma fonte, de medição nossa, de costume da área, se é proposta ou se ninguém testou.
-- Modelos abertos para esqueleto e movimento, com licença do código, dos pesos e das partes que eles usam. Nenhum dos geradores da Fase 2 cria esqueleto.
-- A skill avisa antes de começar o que ainda não tem ferramenta: criar esqueleto, pesos, roupa, pelo e animação.
+- Só entra o que permite uso particular e comercial.
+
+**Ferramentas novas, sem IA**
+
+- **Esqueleto:** `rig_landmarks` mostra as juntas dentro do corpo, e `rig_create` faz o esqueleto e os pesos. Há modelos para bípede, quatro patas e ave, e cadeias de ossos para cauda, orelhas, dedos, asas ou uma cobra. `rig_rename_bones` acerta os nomes de um esqueleto de fora.
+- **Poses:** `rig_pose_test` dobra o personagem, mede rasgos, perda de volume e roupa atravessada, e mostra uma folha de imagens.
+- **Roupa:** `garment_from_body`, `rig_transfer_weights` e `body_hide_covered`, que separa a pele escondida sem abrir a borda, nem nos LODs.
+- **Pelo:** `fur_tufts` faz tufos que seguem o corpo e pegam a cor da pele, com LODs próprios.
+- **Animação:** `clip_import` passa um BVH, GLB ou FBX de outro esqueleto, com cauda e orelhas acompanhando. `clip_create` escreve uma a partir de poses. `clip_preview` mostra os quadros.
+- **Objetos:** `part_set_joint` põe o pivô de portas, gavetas e rodas, com eixo, limites e animação.
+
+**Modelos de IA para esqueleto e movimento**
+
+- `neural_rig_mesh` (UniRig) e `neural_make_motion` (Kimodo), opcionais. Os modelos do Kimodo sem uso comercial são recusados. [docs/character.md](docs/character.md) mostra como ligar.
+- Nenhum dos geradores da Fase 2 cria esqueleto. A skill lista os outros modelos abertos e por que ficaram de fora.
+- O Kimodo não abre com pouca memória livre no computador, para não travá-lo.
 
 **Limite de polígonos combinado, não imposto**
 

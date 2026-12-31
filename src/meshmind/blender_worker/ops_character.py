@@ -1,0 +1,1698 @@
+"""Skeleton, weights, poses, clothes, fur, clips and moving parts, with no AI and no outside code.
+
+Axes: Z up, the character looks to -Y, its left side is +X. Points are in world meters.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+from pathlib import Path
+from typing import Any
+
+import bmesh  # type: ignore[import-not-found]
+import bpy  # type: ignore[import-not-found]
+import numpy as np  # type: ignore[import-not-found]
+from mathutils import Matrix, Quaternion, Vector  # type: ignore[import-not-found]
+from mathutils.bvhtree import BVHTree  # type: ignore[import-not-found]
+from mathutils.kdtree import KDTree  # type: ignore[import-not-found]
+
+import bone_roles  # type: ignore[import-not-found]
+from ops_games_pc import (  # type: ignore[import-not-found]
+    _asset_name,
+    _contact_sheet,
+    _ensure_single_selection,
+    _get_mesh_objects,
+    _get_object,
+    _get_sources,
+    HIDDEN_PROP,
+    OPEN_PROP,
+    _is_helper,
+    _load_or_reset_blend,
+    _lod_level,
+    _make_single_user,
+    _render_views,
+    _save_blend,
+    _set_sources,
+    _world_vertices,
+)
+
+MAX_BONES = 4
+TEMPLATES = ("biped", "quadruped", "bird", "chains")
+JOINT_PROP = "meshmind_joint"
+GARMENT_PROP = "meshmind_garment"
+
+# ---------------------------------------------------------------- landmarks
+
+SPINE = ("hips", "chest", "neck", "head", "head_top")
+LEG = ("thigh_l", "knee_l", "ankle_l", "ball_l", "toe_l")
+ARM = ("shoulder_l", "elbow_l", "wrist_l", "hand_l")
+NEEDED = {"biped": SPINE + ARM + LEG, "quadruped": SPINE + ARM + LEG, "bird": SPINE + LEG, "chains": ()}
+
+
+def _character_meshes(names: list[str] | None) -> list[Any]:
+    meshes = [o for o in _get_mesh_objects(names) if not _is_helper(o.name)]
+    if not meshes:
+        raise ValueError("The scene has no mesh for this.")
+    if any(_lod_level(o.name) for o in _get_mesh_objects() if _asset_name(o.name) in {_asset_name(m.name) for m in meshes}):
+        raise ValueError("The mesh already has LODs. Make them last: rig and dress LOD0 first, and generate the LODs again.")
+    return meshes
+
+
+def _guess_landmarks(points: Any, template: str) -> dict[str, list[float]]:
+    """A first guess from the outline. It is a start to be corrected by whoever looks at the picture."""
+    low, high = points.min(axis=0), points.max(axis=0)
+    size = high - low
+    cx = float((low[0] + high[0]) / 2)
+
+    def at(fx: float, y: float, fz: float) -> list[float]:
+        return [round(cx + fx, 4), round(y, 4), round(float(low[2] + size[2] * fz), 4)]
+
+    def middle(mask: Any, fallback: Any) -> Any:
+        chosen = points[mask]
+        return (chosen.min(axis=0) + chosen.max(axis=0)) / 2 if len(chosen) else np.array(fallback)
+
+    left = points[:, 0] - cx
+    rel = (points[:, 2] - low[2]) / size[2]
+    if template == "quadruped":
+        front, back = float(low[1]), float(high[1])
+        length = back - front
+        body = np.abs(left) < size[0] * 0.5
+        foot_front = middle((rel < 0.08) & (left > 0) & (points[:, 1] < front + length * 0.55), [cx + size[0] * 0.25, front + length * 0.3, low[2]])
+        foot_back = middle((rel < 0.08) & (left > 0) & (points[:, 1] >= front + length * 0.55), [cx + size[0] * 0.25, back - length * 0.25, low[2]])
+        trunk = middle(body & (rel > 0.35) & (rel < 0.8), [cx, front + length * 0.5, low[2] + size[2] * 0.6])
+        fx, fy = float(foot_front[0] - cx), float(foot_front[1])
+        hx, hy = float(foot_back[0] - cx), float(foot_back[1])
+        top = float((trunk[2] - low[2]) / size[2])
+        tip = points[points[:, 1] < front + length * 0.04]
+        snout = float((np.median(tip[:, 2]) - low[2]) / size[2]) if len(tip) else 0.8
+        return {
+            "hips": at(0, hy - length * 0.03, top + 0.06), "chest": at(0, fy + length * 0.06, top + 0.06),
+            "neck": at(0, fy - length * 0.06, top + 0.12), "head": at(0, front + length * 0.18, (snout + 0.86) / 2),
+            "head_top": at(0, front + length * 0.03, snout),
+            "shoulder_l": at(fx * 0.8, fy, top), "elbow_l": at(fx, fy + length * 0.03, top * 0.62),
+            "wrist_l": at(fx, fy + length * 0.01, top * 0.28), "hand_l": at(fx, fy - length * 0.01, 0.02),
+            "thigh_l": at(hx * 0.8, hy - length * 0.03, top), "knee_l": at(hx, hy - length * 0.05, top * 0.62),
+            "ankle_l": at(hx, hy + length * 0.04, top * 0.36), "ball_l": at(hx, hy + length * 0.01, 0.06), "toe_l": at(hx, hy - length * 0.02, 0.015),
+        }
+    foot = middle((rel < 0.05) & (left > size[0] * 0.01), [cx + size[0] * 0.1, (low[1] + high[1]) / 2, low[2]])
+    fx, fy = float(foot[0] - cx), float(foot[1])
+
+    def depth(fz: float, near: float, reach: float, fallback: float) -> float:
+        """The middle of the body, front to back, at a height: the median, so that a tail does not pull it."""
+        ring = points[(np.abs(rel - fz) < 0.02) & (np.abs(left - near) < reach)]
+        return float(np.median(ring[:, 1])) if len(ring) > 8 else fallback
+
+    torso = size[2] * 0.12
+    chest = depth(0.68, 0, torso, fy)
+    neck = depth(0.82, 0, torso, chest)
+    sole = points[(rel < 0.05) & (left > 0)]
+    toe_y = float(sole[:, 1].min()) if len(sole) else fy - size[2] * 0.08
+    heel_y = float(sole[:, 1].max()) if len(sole) else fy + size[2] * 0.05
+    ankle_y = depth(0.09, fx, size[2] * 0.06, heel_y + (toe_y - heel_y) * 0.25)
+    floor = 0.015
+    out = {
+        "hips": at(0, chest, 0.53), "chest": at(0, chest, 0.68), "neck": at(0, neck, 0.8), "head": at(0, neck, 0.85),
+        "head_top": at(0, neck, 0.98),
+        "thigh_l": at(fx * 0.9, chest, 0.5), "knee_l": at(fx, depth(0.28, fx, size[2] * 0.08, chest) - size[2] * 0.008, 0.28),
+        "ankle_l": at(fx, ankle_y, 0.06), "ball_l": at(fx, heel_y + (toe_y - heel_y) * 0.7, floor), "toe_l": at(fx, toe_y, floor),
+    }
+    if template == "biped":
+        side = (left > fx * 1.8) & (rel > 0.3)
+        tip = points[side][np.argmax(left[side])] if side.any() else points[np.argmax(left)]
+        shoulder = np.array(at(max(fx * 1.25, size[2] * 0.09), chest, 0.76))
+        for name, share in (("shoulder_l", 0.0), ("elbow_l", 0.45), ("wrist_l", 0.84), ("hand_l", 1.0)):
+            point = shoulder + (tip - shoulder) * share
+            ring = points[side & (np.abs(left - (point[0] - cx)) < size[2] * 0.015)]
+            if 0 < share < 1 and len(ring) > 8:
+                point = np.array([point[0], np.median(ring[:, 1]), np.median(ring[:, 2])])
+            out[name] = [round(float(v), 4) for v in point]
+        out["elbow_l"][1] = round(out["elbow_l"][1] + size[2] * 0.008, 4)  # a slight bend, so that IK knows the side
+    return out
+
+
+def _all_landmarks(params: dict[str, Any], template: str, points: Any) -> tuple[dict[str, Vector], list[str]]:
+    given = {str(k).lower(): v for k, v in (params.get("landmarks") or {}).items()}
+    known = set(NEEDED[template]) | {n[:-2] + "_r" for n in NEEDED[template] if n.endswith("_l")}
+    wrong = sorted(set(given) - known)
+    if wrong:
+        raise ValueError(f"Unknown landmarks for '{template}': {', '.join(wrong)}. Known: {', '.join(sorted(known))}.")
+    guess = _guess_landmarks(points, template) if template != "chains" else {}
+    center = (float(points[:, 0].min()) + float(points[:, 0].max())) / 2
+    marks, guessed = {}, []
+    for name in NEEDED[template]:
+        if name in given:
+            marks[name] = Vector(given[name])
+        elif name.endswith("_l") and name[:-2] + "_r" in given:
+            point = Vector(given[name[:-2] + "_r"])
+            marks[name] = Vector((2 * center - point.x, point.y, point.z))
+        else:
+            marks[name] = Vector(guess[name])
+            guessed.append(name)
+    for name in [n for n in marks if n.endswith("_l")]:
+        other = name[:-2] + "_r"
+        point = marks[name]
+        marks[other] = Vector(given[other]) if other in given else Vector((2 * center - point.x, point.y, point.z))
+    return marks, guessed
+
+
+def _bones_of(template: str, m: dict[str, Vector]) -> list[tuple[str, str | None, Vector, Vector]]:
+    """(name, parent, head, tail), parents first."""
+    if template == "chains":
+        return []
+    middle = m["hips"].lerp(m["chest"], 0.5)
+    bones = [
+        ("Hips", "Root", m["hips"], middle), ("Spine", "Hips", middle, m["chest"]),
+        ("Chest", "Spine", m["chest"], m["neck"]), ("Neck", "Chest", m["neck"], m["head"]),
+        ("Head", "Neck", m["head"], m["head_top"]),
+    ]
+    for low, tag in (("l", "L"), ("r", "R")):
+        get = lambda name: m[f"{name}_{low}"]  # noqa: E731, B023
+        if template != "bird":
+            arm = ("FrontUpperLeg", "FrontLowerLeg", "FrontFoot") if template == "quadruped" else ("UpperArm", "LowerArm", "Hand")
+            inner = m["neck"].lerp(get("shoulder"), 0.25)
+            bones += [
+                (f"Shoulder_{tag}", "Chest", inner, get("shoulder")),
+                (f"{arm[0]}_{tag}", f"Shoulder_{tag}", get("shoulder"), get("elbow")),
+                (f"{arm[1]}_{tag}", f"{arm[0]}_{tag}", get("elbow"), get("wrist")),
+                (f"{arm[2]}_{tag}", f"{arm[1]}_{tag}", get("wrist"), get("hand")),
+            ]
+        bones += [
+            (f"UpperLeg_{tag}", "Hips", get("thigh"), get("knee")),
+            (f"LowerLeg_{tag}", f"UpperLeg_{tag}", get("knee"), get("ankle")),
+            (f"Foot_{tag}", f"LowerLeg_{tag}", get("ankle"), get("ball")),
+            (f"Toe_{tag}", f"Foot_{tag}", get("ball"), get("toe")),
+        ]
+    return bones
+
+
+def _along(points: list[Vector], count: int) -> list[Vector]:
+    """count + 1 points at equal distances over a line of points."""
+    steps = [0.0]
+    for a, b in zip(points, points[1:]):
+        steps.append(steps[-1] + (b - a).length)
+    if steps[-1] < 1e-6:
+        raise ValueError("A chain needs two points apart from each other.")
+    out = []
+    for i in range(count + 1):
+        want, k = steps[-1] * i / count, 1
+        while k < len(steps) - 1 and steps[k] < want:
+            k += 1
+        span = steps[k] - steps[k - 1]
+        out.append(points[k - 1].lerp(points[k], (want - steps[k - 1]) / span if span else 0.0))
+    return out
+
+
+def _chain_bones(chains: list[dict[str, Any]], center: float) -> list[tuple[str, str | None, Vector, Vector]]:
+    bones = []
+    for chain in chains:
+        name, points = str(chain["name"]), [Vector(p) for p in chain["points"]]
+        count = int(chain.get("bones", max(1, len(points) - 1)))
+        if not 1 <= count <= 64:
+            raise ValueError(f"Chain '{name}': bones has to be from 1 to 64.")
+        parent = str(chain.get("parent", "Root"))
+        sides = [("_L", 1), ("_R", -1)] if chain.get("mirror") else [("", 1)]
+        for tag, flip in sides:
+            line = [Vector((center + (p.x - center) * flip, p.y, p.z)) for p in points]
+            line = _along(line, count)
+            before = re.sub(r"_L$", tag, parent) if tag else parent
+            for i in range(count):
+                bone = f"{name}{i + 1:02d}{tag}" if count > 1 else f"{name}{tag}"
+                bones.append((bone, before, line[i], line[i + 1]))
+                before = bone
+    return bones
+
+
+def op_rig_landmarks(params: dict[str, Any]) -> dict[str, Any]:
+    _load_or_reset_blend(params.get("blend_in"))
+    template = _template(params)
+    meshes = _character_meshes(params.get("object_names"))
+    points = np.concatenate([_world_vertices(o) for o in meshes])
+    marks, guessed = _all_landmarks(params, template, points)
+    size = float(np.ptp(points[:, 2]))
+    dots = []
+    for name, point in marks.items():
+        color = (0.1, 0.4, 1.0) if name.endswith("_l") else (1.0, 0.25, 0.1) if name.endswith("_r") else (0.1, 0.9, 0.2)
+        dots.append((point, size * 0.012, color))
+    lines = [(head, tail) for _, _, head, tail in _bones_of(template, marks) + _chain_bones(params.get("chains") or [], _center(points))]
+    images = _draw_skeleton(params, meshes, dots, lines, size)
+    return {
+        "template": template,
+        "landmarks": {k: [round(float(x), 4) for x in v] for k, v in marks.items() if not k.endswith("_r") or k in (params.get("landmarks") or {})},
+        "guessed": guessed,
+        **images,
+        "next": "Open the picture. Correct the points that are out of place and call again with landmarks. "
+        "Show it to the user, and only then call rig_create with the same landmarks.",
+    }
+
+
+def _center(points: Any) -> float:
+    return float(points[:, 0].min() + points[:, 0].max()) / 2
+
+
+def _template(params: dict[str, Any]) -> str:
+    template = str(params.get("template", "biped")).lower()
+    if template not in TEMPLATES:
+        raise ValueError(f"Unknown template '{template}'. Available: {', '.join(TEMPLATES)}.")
+    return template
+
+
+def _flat(name: str, color: tuple[float, float, float], alpha: float = 1.0) -> Any:
+    mat = bpy.data.materials.new(name)
+    tree = mat.node_tree
+    tree.nodes.clear()
+    out, glow = tree.nodes.new("ShaderNodeOutputMaterial"), tree.nodes.new("ShaderNodeEmission")
+    glow.inputs["Color"].default_value = (*color, 1.0)
+    if alpha >= 1.0:
+        tree.links.new(glow.outputs[0], out.inputs[0])
+        return mat
+    clear, mix, shade = tree.nodes.new("ShaderNodeBsdfTransparent"), tree.nodes.new("ShaderNodeMixShader"), tree.nodes.new("ShaderNodeBsdfDiffuse")
+    shade.inputs["Color"].default_value = (*color, 1.0)
+    mix.inputs[0].default_value = alpha
+    tree.links.new(clear.outputs[0], mix.inputs[1])
+    tree.links.new(shade.outputs[0], mix.inputs[2])
+    tree.links.new(mix.outputs[0], out.inputs[0])
+    return mat
+
+
+def _draw_skeleton(params: dict[str, Any], meshes: list[Any], dots: list, lines: list, size: float) -> dict[str, Any]:
+    """The body see-through, with the bones and points inside. Nothing of it stays in the file."""
+    extra, slots, materials = [], [], {}
+    ghost = _flat("MeshMind_Ghost", (0.6, 0.6, 0.62), 0.28)
+    for obj in meshes:
+        old = list(obj.data.materials)
+        slots.append((obj, old))
+        if not old:
+            obj.data.materials.append(ghost)
+        for i in range(len(old)):
+            obj.data.materials[i] = ghost
+    def add(bm: Any, color: tuple[float, float, float]) -> None:
+        data = bpy.data.meshes.new("MeshMind_Mark")
+        bm.to_mesh(data)
+        bm.free()
+        if color not in materials:
+            materials[color] = _flat("MeshMind_Mark", color)
+        data.materials.append(materials[color])
+        obj = bpy.data.objects.new("MeshMind_Mark", data)
+        bpy.context.collection.objects.link(obj)
+        extra.append(obj)
+
+    for point, radius, color in dots:
+        bm = bmesh.new()
+        bmesh.ops.create_icosphere(bm, subdivisions=2, radius=radius, matrix=Matrix.Translation(point))
+        add(bm, color)
+    for head, tail in lines:
+        bm, length = bmesh.new(), (tail - head).length
+        turn = (tail - head).to_track_quat("Z", "Y").to_matrix().to_4x4()
+        place = Matrix.Translation(head.lerp(tail, 0.5)) @ turn
+        bmesh.ops.create_cone(bm, segments=6, radius1=size * 0.008, radius2=size * 0.002, depth=length, matrix=place)
+        add(bm, (1.0, 0.85, 0.1))
+    try:
+        result = _render_views({
+            **params, "object_names": [o.name for o in meshes] + [o.name for o in extra], "mode": "lit",
+            "angles_deg": params.get("angles_deg", [270, 0]), "resolution": params.get("resolution", [640, 640]),
+            "elevation": 0.0, "name": "skeleton",
+        })
+        return {"images": result["images"], "contact_sheet": result["contact_sheet"]}
+    finally:
+        for obj in extra:
+            bpy.data.objects.remove(obj)
+        for obj, old in slots:
+            for i, mat in enumerate(old):
+                obj.data.materials[i] = mat
+            if not old:
+                obj.data.materials.clear()
+
+
+# ---------------------------------------------------------------- weights
+
+def _bone_groups(obj: Any, armature: Any) -> dict[int, str]:
+    deform = {b.name for b in armature.data.bones if b.use_deform}
+    return {g.index: g.name for g in obj.vertex_groups if g.name in deform}
+
+
+def _read_weights(obj: Any, names: list[str]) -> Any:
+    column = {name: i for i, name in enumerate(names)}
+    groups = {g.index: column[g.name] for g in obj.vertex_groups if g.name in column}
+    out = np.zeros((len(obj.data.vertices), len(names)), dtype=np.float64)
+    for v in obj.data.vertices:
+        for g in v.groups:
+            if g.group in groups:
+                out[v.index, groups[g.group]] = g.weight
+    return out
+
+
+def _limit(weights: Any, count: int = MAX_BONES) -> Any:
+    if weights.shape[1] > count:
+        drop = np.argsort(weights, axis=1)[:, :-count]
+        np.put_along_axis(weights, drop, 0.0, axis=1)
+    weights[weights < 1e-4] = 0.0
+    total = weights.sum(axis=1, keepdims=True)
+    return np.divide(weights, total, out=np.zeros_like(weights), where=total > 0)
+
+
+def _write_weights(obj: Any, names: list[str], weights: Any) -> None:
+    for name in names:
+        old = obj.vertex_groups.get(name)
+        if old is not None:
+            obj.vertex_groups.remove(old)
+    for i, name in enumerate(names):
+        used = np.nonzero(weights[:, i])[0]
+        if len(used):
+            group = obj.vertex_groups.new(name=name)
+            for v in used:
+                group.add([int(v)], float(weights[v, i]), "REPLACE")
+
+
+def _edges(obj: Any) -> Any:
+    out = np.empty(len(obj.data.edges) * 2, dtype=np.int64)
+    obj.data.edges.foreach_get("vertices", out)
+    return out.reshape(-1, 2)
+
+
+def _islands(count: int, edges: Any) -> Any:
+    """The loose part each vertex belongs to."""
+    label = np.arange(count)
+    while True:
+        low = np.minimum(label[edges[:, 0]], label[edges[:, 1]])
+        before = label.copy()
+        np.minimum.at(label, edges[:, 0], low)
+        np.minimum.at(label, edges[:, 1], low)
+        label = label[label]
+        if (label == before).all():
+            return label
+
+
+def _spread(weights: Any, known: Any, edges: Any, points: Any, passes: int = 400) -> Any:
+    """Fill the vertices that are not known from their neighbors, smoothly; loose ones from the nearest."""
+    weights = weights.copy()
+    weights[~known] = 0.0
+    if not known.any():
+        return weights
+    done = known.copy()
+    while not done.all():  # a first value, ring by ring
+        gain, hits = np.zeros_like(weights), np.zeros(len(weights))
+        for a, b in ((0, 1), (1, 0)):
+            ok = done[edges[:, b]] & ~done[edges[:, a]]
+            np.add.at(gain, edges[ok, a], weights[edges[ok, b]])
+            np.add.at(hits, edges[ok, a], 1)
+        new = hits > 0
+        if not new.any():
+            tree = KDTree(int(done.sum()))
+            for i in np.nonzero(done)[0]:
+                tree.insert(points[i], int(i))
+            tree.balance()
+            for i in np.nonzero(~done)[0]:
+                weights[i] = weights[tree.find(points[i])[1]]
+            break
+        weights[new] = gain[new] / hits[new, None]
+        done |= new
+    degree = np.maximum(np.bincount(edges.ravel(), minlength=len(weights)), 1)[:, None]
+    free = ~known
+    for _ in range(passes if free.any() else 0):
+        around = np.zeros_like(weights)
+        np.add.at(around, edges[:, 0], weights[edges[:, 1]])
+        np.add.at(around, edges[:, 1], weights[edges[:, 0]])
+        moved = (around / degree)[free]
+        change = float(np.abs(moved - weights[free]).max())
+        weights[free] = moved
+        if change < 1e-4:
+            break
+    return weights
+
+
+def _bind(obj: Any, armature: Any) -> None:
+    world = obj.matrix_world.copy()
+    for mod in [m for m in obj.modifiers if m.type == "ARMATURE"]:
+        obj.modifiers.remove(mod)
+    obj.parent = armature
+    obj.matrix_parent_inverse = armature.matrix_world.inverted()
+    obj.matrix_world = world
+    obj.modifiers.new("Armature", "ARMATURE").object = armature
+
+
+def _near_bones(points: Any, armature: Any, names: list[str]) -> Any:
+    """Weights by distance to each bone, for a mesh that the automatic ones refuse."""
+    out = np.zeros((len(points), len(names)))
+    for i, name in enumerate(names):
+        bone = armature.data.bones[name]
+        a = np.array(armature.matrix_world @ bone.head_local)
+        b = np.array(armature.matrix_world @ bone.tail_local)
+        line = b - a
+        share = np.clip(((points - a) @ line) / max(float(line @ line), 1e-12), 0, 1)
+        gap = np.linalg.norm(points - (a + share[:, None] * line), axis=1)
+        out[:, i] = 1.0 / np.maximum(gap, 1e-4) ** 4
+    return out
+
+
+def _automatic_weights(obj: Any, armature: Any) -> dict[str, Any]:
+    names = [b.name for b in armature.data.bones if b.use_deform]
+    _make_single_user(obj)
+    for group in [g for g in obj.vertex_groups if g.name in set(names)]:
+        obj.vertex_groups.remove(group)
+    bpy.ops.object.select_all(action="DESELECT")
+    obj.select_set(True)
+    armature.select_set(True)
+    bpy.context.view_layer.objects.active = armature
+    for mod in [m for m in obj.modifiers if m.type == "ARMATURE"]:
+        obj.modifiers.remove(mod)
+    bpy.ops.object.parent_set(type="ARMATURE_AUTO", keep_transform=True)
+    points = _world_vertices(obj)
+    weights = _read_weights(obj, names)
+    known = weights.sum(axis=1) > 1e-3
+    method = "heat"
+    if known.mean() < 0.5:
+        # Open or crossed parts, common in meshes from outside.
+        weights, method = _near_bones(points, armature, names), "distance"
+        known = np.ones(len(points), dtype=bool)
+    weights = _limit(_spread(weights, known, _edges(obj), points))
+    _write_weights(obj, names, weights)
+    _bind(obj, armature)
+    return {"method": method, "vertices": len(points), "filled_from_neighbors": int((~known).sum())}
+
+
+def op_rig_create(params: dict[str, Any]) -> dict[str, Any]:
+    _load_or_reset_blend(params.get("blend_in"))
+    template = _template(params)
+    chains = params.get("chains") or []
+    if template == "chains" and not chains:
+        raise ValueError("The template 'chains' needs at least one chain.")
+    meshes = _character_meshes(params.get("object_names"))
+    for obj in meshes:
+        if (obj.matrix_world.to_scale() - Vector((1, 1, 1))).length > 1e-3 or obj.matrix_world.to_quaternion().angle > 1e-3:
+            raise ValueError(f"'{obj.name}' has a rotation or scale that was not applied: run asset_normalize_transforms first.")
+        if obj.find_armature() is not None and not params.get("replace"):
+            raise ValueError(f"'{obj.name}' already has a skeleton. Pass replace: true to make another one.")
+    name = str(params.get("name") or "RIG_" + re.sub(r"^(SK|SM)_", "", _asset_name(meshes[0].name)))
+    points = np.concatenate([_world_vertices(o) for o in meshes])
+    marks, guessed = _all_landmarks(params, template, points)
+    bones = _bones_of(template, marks) + _chain_bones(chains, _center(points))
+    seen = {"Root"}
+    for bone, parent, head, tail in bones:
+        if bone in seen:
+            raise ValueError(f"Two bones would be called '{bone}'.")
+        if parent not in seen:
+            raise ValueError(f"The parent '{parent}' of '{bone}' does not exist. Chains come after their parent.")
+        if (tail - head).length < 1e-4:
+            raise ValueError(f"The bone '{bone}' has no length: two landmarks are at the same place.")
+        seen.add(bone)
+    rigid = {str(k): str(v) for k, v in (params.get("rigid") or {}).items()}
+    for part, bone in rigid.items():
+        if _get_object(part) not in meshes or bone not in seen:
+            raise ValueError(f"rigid: '{part}' has to be one of the meshes, and '{bone}' one of the bones.")
+
+    for obj in meshes:
+        old = obj.find_armature()
+        if old is not None:
+            world = obj.matrix_world.copy()
+            obj.parent = None
+            obj.matrix_world = world
+            if not any(o.find_armature() is old for o in _get_mesh_objects() if o not in meshes):
+                bpy.data.objects.remove(old)
+    data = bpy.data.armatures.new(name)
+    armature = bpy.data.objects.new(name, data)
+    bpy.context.collection.objects.link(armature)
+    _ensure_single_selection(armature)
+    bpy.ops.object.mode_set(mode="EDIT")
+    try:
+        root = data.edit_bones.new("Root")
+        root.head, root.tail = (0, 0, 0), (0, max(0.05, float(np.ptp(points[:, 2])) * 0.08), 0)
+        root.use_deform = False
+        for bone, parent, head, tail in bones:
+            edit = data.edit_bones.new(bone)
+            edit.head, edit.tail = head, tail
+            edit.parent = data.edit_bones[parent]
+            edit.use_connect = parent != "Root" and (edit.parent.tail - head).length < 1e-5
+            # The same rule on both sides gives mirrored rolls.
+            flat = abs((tail - head).normalized().z) > 0.7
+            edit.align_roll(Vector((0, -1, 0)) if flat else Vector((0, 0, 1)))
+    finally:
+        bpy.ops.object.mode_set(mode="OBJECT")
+    armature.show_in_front = True
+
+    report = {}
+    for obj in meshes:
+        if obj.name in rigid:
+            names = [b.name for b in data.bones if b.use_deform]
+            weights = np.zeros((len(obj.data.vertices), len(names)))
+            weights[:, names.index(rigid[obj.name])] = 1.0
+            _write_weights(obj, names, weights)
+            _bind(obj, armature)
+            report[obj.name] = {"method": f"rigid to {rigid[obj.name]}", "vertices": len(weights), "filled_from_neighbors": 0}
+        else:
+            report[obj.name] = _automatic_weights(obj, armature)
+    _save_blend(params.get("blend_out"))
+    warnings = []
+    if guessed:
+        warnings.append(f"Landmarks guessed from the outline: {', '.join(guessed)}. Look at rig_pose_test before going on.")
+    far = [n for n, r in report.items() if r["method"] == "distance"]
+    if far:
+        warnings.append(f"The automatic weights refused {', '.join(far)}; the distance to each bone was used. Expect worse joints.")
+    return {"armature": name, "bones": [b.name for b in data.bones], "weights": report, "warnings": warnings}
+
+
+def op_rig_rename_bones(params: dict[str, Any]) -> dict[str, Any]:
+    """Names of a skeleton from outside, such as bone_12, to the ones the rest of the work uses."""
+    _load_or_reset_blend(params.get("blend_in"))
+    armature = _armature(params)
+    names = {str(k): str(v) for k, v in params["names"].items()}
+    missing = [n for n in names if n not in armature.data.bones]
+    if missing:
+        raise ValueError(f"Bones not found: {', '.join(missing)}. The skeleton has: {', '.join(b.name for b in armature.data.bones)}")
+    kept = {b.name for b in armature.data.bones} - set(names)
+    if len(set(names.values())) < len(names) or kept & set(names.values()):
+        raise ValueError("Two bones would have the same name.")
+    for i, old in enumerate(names):
+        armature.data.bones[old].name = f"__meshmind_{i}"
+    for i, new in enumerate(names.values()):
+        armature.data.bones[f"__meshmind_{i}"].name = new  # Blender renames the weights and the clips with it
+    _save_blend(params.get("blend_out"))
+    return {"armature": armature.name, "bones": [
+        {"name": b.name, "parent": b.parent.name if b.parent else None, "head": [round(x, 3) for x in armature.matrix_world @ b.head_local]}
+        for b in armature.data.bones
+    ]}
+
+
+def _armature(params: dict[str, Any]) -> Any:
+    if params.get("armature"):
+        found = bpy.data.objects.get(str(params["armature"]))
+        if found is None or found.type != "ARMATURE":
+            raise ValueError(f"Skeleton '{params['armature']}' not found.")
+        return found
+    rigs = [o for o in bpy.data.objects if o.type == "ARMATURE"]
+    if len(rigs) != 1:
+        raise ValueError(f"The scene has {len(rigs)} skeletons: pass armature." if rigs else "The scene has no skeleton: run rig_create first.")
+    return rigs[0]
+
+
+# ---------------------------------------------------------------- clothes
+
+def _surface(obj: Any) -> tuple[BVHTree, Any, list]:
+    points = _world_vertices(obj)
+    faces = [tuple(p.vertices) for p in obj.data.polygons]
+    return BVHTree.FromPolygons([Vector(p) for p in points], faces, epsilon=1e-7), points, faces
+
+
+def _weights_at(tree: BVHTree, points: Any, faces: list, weights: Any, where: Vector) -> tuple[Any, Vector, Vector, float] | None:
+    place, normal, face, gap = tree.find_nearest(where)
+    if place is None:
+        return None
+    corners = faces[face]
+    # Inverse distance over the corners: smooth, and the same for a triangle, a quad or an ngon.
+    away = np.linalg.norm(points[list(corners)] - np.array(place), axis=1)
+    share = 1.0 / np.maximum(away, 1e-7)
+    share /= share.sum()
+    return share @ weights[list(corners)], place, normal, gap
+
+
+def op_rig_transfer_weights(params: dict[str, Any]) -> dict[str, Any]:
+    """Clothes and accessories follow the body they were made on."""
+    _load_or_reset_blend(params.get("blend_in"))
+    body = _get_object(str(params["body"]))
+    armature = body.find_armature()
+    if armature is None:
+        raise ValueError(f"'{body.name}' has no skeleton: run rig_create on it first.")
+    names = [b.name for b in armature.data.bones if b.use_deform]
+    source = _read_weights(body, names)
+    tree, points, faces = _surface(body)
+    size = float(np.linalg.norm(np.ptp(points, axis=0)))
+    reach = float(params.get("max_distance_m") or size * 0.05)
+    limit = math.cos(math.radians(float(params.get("max_angle_deg", 35))))
+    rigid = bool(params.get("rigid", False))
+    out = {}
+    for name in params["object_names"]:
+        obj = _get_object(name)
+        if obj is body or obj.type != "MESH":
+            raise ValueError(f"'{name}' is not a mesh other than the body.")
+        _make_single_user(obj)
+        mine, edges = _world_vertices(obj), _edges(obj)
+        turn = obj.matrix_world.to_3x3().inverted_safe().transposed()
+        weights, known = np.zeros((len(mine), len(names))), np.zeros(len(mine), dtype=bool)
+        for v in obj.data.vertices:
+            hit = _weights_at(tree, points, faces, source, Vector(mine[v.index]))
+            if hit is None:
+                continue
+            weights[v.index] = hit[0]
+            faces_same_way = abs((turn @ v.normal).normalized().dot(hit[2])) >= limit
+            known[v.index] = hit[3] <= reach and faces_same_way
+        if rigid:
+            for part in np.unique(label := _islands(len(mine), edges)):
+                inside = label == part
+                weights[inside] = weights[inside].mean(axis=0)
+        else:
+            if not known.any():
+                known[:] = True
+            weights = _spread(weights, known, edges, mine)
+        _write_weights(obj, names, _limit(weights))
+        _bind(obj, armature)
+        out[obj.name] = {"vertices": len(mine), "copied": int(known.sum()), "filled_from_neighbors": 0 if rigid else int((~known).sum())}
+    _save_blend(params.get("blend_out"))
+    return {"armature": armature.name, "objects": out, "warnings": []}
+
+
+def _bone_family(armature: Any, wanted: list[str]) -> set[str]:
+    """`UpperArm` means both sides; `Tail` means the whole chain."""
+    found = set()
+    for want in wanted:
+        hits = {b.name for b in armature.data.bones if b.name == want or re.fullmatch(re.escape(want) + r"\d*(_[LR])?", b.name)}
+        if not hits:
+            raise ValueError(f"No bone called '{want}'. The skeleton has: {', '.join(b.name for b in armature.data.bones)}")
+        found |= hits
+    return found
+
+
+def _face_share(obj: Any, armature: Any, bones: set[str]) -> Any:
+    names = sorted(bones)
+    vertex = _read_weights(obj, names).sum(axis=1)
+    return np.array([vertex[list(p.vertices)].mean() for p in obj.data.polygons])
+
+
+def _smooth(points: Any, edges: Any, passes: int, fixed: Any | None = None) -> Any:
+    degree = np.maximum(np.bincount(edges.ravel(), minlength=len(points)), 1)[:, None]
+    for _ in range(passes):
+        around = np.zeros_like(points)
+        np.add.at(around, edges[:, 0], points[edges[:, 1]])
+        np.add.at(around, edges[:, 1], points[edges[:, 0]])
+        moved = points + (around / degree - points) * 0.5
+        if fixed is not None:
+            moved[fixed] = points[fixed]
+        points = moved
+    return points
+
+
+def _push_out(points: Any, tree: BVHTree, gap: float) -> tuple[Any, int]:
+    """Move the points that are inside the surface, or too close, to `gap` outside of it."""
+    out, moved = points.copy(), 0
+    for i, p in enumerate(points):
+        place, normal, _, _ = tree.find_nearest(Vector(p))
+        if place is not None and (Vector(p) - place).dot(normal) < gap:
+            out[i] = np.array(place + normal * gap)
+            moved += 1
+    return out, moved
+
+
+def op_garment_from_body(params: dict[str, Any]) -> dict[str, Any]:
+    """A garment cut from the body, pushed outward and given an edge. It keeps the weights of the skin."""
+    _load_or_reset_blend(params.get("blend_in"))
+    body = _get_object(str(params["body"]))
+    armature = body.find_armature()
+    if armature is None:
+        raise ValueError(f"'{body.name}' has no skeleton: the garment copies its weights. Run rig_create first.")
+    name = str(params["name"])
+    if name in bpy.data.objects:
+        raise ValueError(f"'{name}' already exists.")
+    offset, thick = float(params.get("offset_m", 0.008)), float(params.get("thickness_m", 0.003))
+    if not 0 < offset <= 0.5 or not 0 <= thick <= 0.1:
+        raise ValueError("offset_m has to be from 0 to 0.5, and thickness_m from 0 to 0.1.")
+    bones = _bone_family(armature, list(params["bones"]))
+    keep = _face_share(body, armature, bones) >= 0.5
+    centers = np.array([body.matrix_world @ p.center for p in body.data.polygons])
+    for cut in params.get("cuts") or []:
+        # A straight hem or cuff: everything of that side goes.
+        axis = "xyz".index(str(cut["axis"]).lower())
+        value = np.abs(centers[:, axis] - _center(_world_vertices(body))) if cut.get("both_sides") else centers[:, axis]
+        if cut.get("min") is not None:
+            keep &= value >= float(cut["min"])
+        if cut.get("max") is not None:
+            keep &= value <= float(cut["max"])
+    if keep.sum() < 4:
+        raise ValueError("Nothing of the body is left with these bones and cuts.")
+
+    obj = body.copy()
+    obj.data = body.data.copy()
+    obj.name = name
+    obj.data.name = name
+    for prop in (JOINT_PROP, GARMENT_PROP):
+        if prop in obj:
+            del obj[prop]
+    for collection in body.users_collection:
+        collection.objects.link(obj)
+    if obj.data.shape_keys:
+        obj.shape_key_clear()
+    bm = bmesh.new()
+    try:
+        bm.from_mesh(obj.data)
+        bm.faces.ensure_lookup_table()
+        bmesh.ops.delete(bm, geom=[f for f in bm.faces if not keep[f.index]], context="FACES")
+        # Teeth, eyes and crumbs of the cut are not cloth.
+        bm.verts.index_update()
+        links = np.array([[e.verts[0].index, e.verts[1].index] for e in bm.edges])
+        label = _islands(len(bm.verts), links)
+        count = np.bincount(label)
+        small = {int(i) for i in np.nonzero(count)[0] if count[i] < count.max() * 0.05}
+        bmesh.ops.delete(bm, geom=[v for v in bm.verts if int(label[v.index]) in small], context="VERTS")
+        bm.to_mesh(obj.data)
+    finally:
+        bm.free()
+    tree, _, _ = _surface(body)
+    points, edges = _world_vertices(obj), _edges(obj)
+    uses = np.zeros(len(edges), dtype=int)
+    index = {tuple(sorted(e)): i for i, e in enumerate(edges.tolist())}
+    for p in obj.data.polygons:
+        ring = list(p.vertices)
+        for a, b in zip(ring, ring[1:] + ring[:1]):
+            uses[index[tuple(sorted((a, b)))]] += 1
+    rim = edges[uses == 1]
+    if len(rim):
+        # The cut follows the faces of the body in a zigzag: even it along the hem.
+        inner = np.ones(len(points), dtype=bool)
+        inner[np.unique(rim)] = False
+        points = _smooth(points, rim, 12, fixed=inner)
+    turn = obj.matrix_world.to_3x3().inverted_safe().transposed()
+    obj.data.update()
+    normals = np.array([(turn @ v.normal).normalized() for v in obj.data.vertices])
+    points = points + normals * (offset + thick)
+    points = _smooth(points, edges, int(params.get("loosen", 4)))
+    points, _ = _push_out(points, tree, offset + thick)
+    inverse = np.array(obj.matrix_world.inverted())
+    local = points @ inverse[:3, :3].T + inverse[:3, 3]
+    obj.data.vertices.foreach_set("co", local.ravel())
+    obj.data.update()
+    names = [b.name for b in armature.data.bones if b.use_deform]
+    _write_weights(obj, names, _limit(_read_weights(obj, names)))
+    if thick:
+        shell = obj.modifiers.new("Edge", "SOLIDIFY")
+        shell.thickness, shell.offset, shell.use_even_offset = thick, -1.0, True
+        # Only the edge: the inside is never seen, and would double the triangles.
+        shell.use_rim_only = not params.get("inside", False)
+        while obj.modifiers.find("Edge") > 0:
+            _ensure_single_selection(obj)
+            bpy.ops.object.modifier_move_up(modifier="Edge")
+        _ensure_single_selection(obj)
+        bpy.ops.object.modifier_apply(modifier="Edge")
+    obj.data.materials.clear()
+    material = bpy.data.materials.new(str(params.get("material_name") or "M_" + re.sub(r"^(SK|SM)_", "", name)))
+    shader = next(n for n in material.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
+    shader.inputs["Base Color"].default_value = (*(params.get("color") or [0.5, 0.45, 0.4]), 1.0)
+    shader.inputs["Roughness"].default_value = 0.85
+    obj.data.materials.append(material)
+    _set_sources(obj, _get_sources(body))
+
+    covered = _covered(body, [obj], offset + thick + float(params.get("loose_m", 0.06)))
+    regions = {}
+    for bone in sorted(bones):
+        mine = _face_share(body, armature, {bone}) >= 0.5
+        if mine.any():
+            regions[bone] = round(float(covered[mine].mean()), 2)
+    info = {"piece": name, "layer": int(params.get("layer", 1)), "skeleton": armature.name, "covers": regions}
+    obj[GARMENT_PROP] = json.dumps(info)
+    obj[OPEN_PROP] = "garment"
+    _save_blend(params.get("blend_out"))
+    return {**info, "triangles": sum(len(p.vertices) - 2 for p in obj.data.polygons), "warnings": []}
+
+
+def _covered(body: Any, garments: list[Any], reach: float) -> Any:
+    """Which faces of the body have cloth right in front of them."""
+    trees = [_surface(g)[0] for g in garments]
+    turn = body.matrix_world.to_3x3().inverted_safe().transposed()
+    out = np.zeros(len(body.data.polygons), dtype=bool)
+    for p in body.data.polygons:
+        start, way = body.matrix_world @ p.center, (turn @ p.normal).normalized()
+        out[p.index] = any(t.ray_cast(start + way * 1e-5, way, reach)[0] is not None for t in trees)
+    return out
+
+
+def op_body_hide_covered(params: dict[str, Any]) -> dict[str, Any]:
+    """Cut the skin (or fur) that an outfit hides into an object of its own, that the game turns off."""
+    _load_or_reset_blend(params.get("blend_in"))
+    body = _get_object(str(params["body"]))
+    garments = [_get_object(n) for n in params["garments"]]
+    name = str(params.get("hidden_name") or f"{_asset_name(body.name)}_Hidden")
+    if name in bpy.data.objects:
+        raise ValueError(f"'{name}' already exists.")
+    _make_single_user(body)
+    hidden = _covered(body, garments, float(params.get("reach_m", 0.08)))
+    around: list[list[int]] = [[] for _ in body.data.vertices]
+    for p in body.data.polygons:
+        for v in p.vertices:
+            around[v].append(p.index)
+    for _ in range(max(1, int(params.get("margin_faces", 2)))):
+        # Faces near the hem stay: they show when the arm goes up.
+        edge = {v for p in body.data.polygons if not hidden[p.index] for v in p.vertices}
+        for v in edge:
+            hidden[around[v]] = False
+    if not hidden.any() or hidden.all():
+        raise ValueError("The outfit hides nothing of this mesh." if not hidden.any() else "The outfit hides the whole mesh.")
+    normals = [tuple(n.vector) for n in body.data.corner_normals]
+    other = body.copy()
+    other.data = body.data.copy()
+    other.name = other.data.name = name
+    other[HIDDEN_PROP] = True
+    body[OPEN_PROP] = other[OPEN_PROP] = "border"
+    for collection in body.users_collection:
+        collection.objects.link(other)
+    for obj, drop in ((body, hidden), (other, ~hidden)):
+        # Both sides keep the shading they had together, or a line would show where they meet.
+        loops = [i for p in body.data.polygons if not drop[p.index] for i in p.loop_indices] if obj is body else [
+            i for p in obj.data.polygons if not drop[p.index] for i in p.loop_indices]
+        bm = bmesh.new()
+        try:
+            bm.from_mesh(obj.data)
+            bm.faces.ensure_lookup_table()
+            bmesh.ops.delete(bm, geom=[f for f in bm.faces if drop[f.index]], context="FACES")
+            bm.to_mesh(obj.data)
+        finally:
+            bm.free()
+        obj.data.normals_split_custom_set([normals[i] for i in loops])
+        obj.data.update()
+    count = lambda o: sum(len(p.vertices) - 2 for p in o.data.polygons)  # noqa: E731
+    result = {"visible": body.name, "hidden": other.name, "visible_triangles": count(body), "hidden_triangles": count(other)}
+    _save_blend(params.get("blend_out"))
+    return {**result, "warnings": []}
+
+
+# ---------------------------------------------------------------- fur
+
+def op_fur_tufts(params: dict[str, Any]) -> dict[str, Any]:
+    """Solid tufts that follow the body, colored by the texture under their root."""
+    _load_or_reset_blend(params.get("blend_in"))
+    body = _get_object(str(params["body"]))
+    armature = body.find_armature()
+    if armature is None:
+        raise ValueError(f"'{body.name}' has no skeleton: the tufts copy its weights. Run rig_create first.")
+    name = str(params["name"])
+    if name in bpy.data.objects or f"{name}_LOD0" in bpy.data.objects:
+        raise ValueError(f"'{name}' already exists.")
+    length, spacing = float(params.get("length_m", 0.05)), float(params.get("spacing_m", 0.02))
+    width = float(params.get("width_m") or spacing * 0.9)
+    if min(length, spacing, width) <= 0:
+        raise ValueError("length_m, spacing_m and width_m have to be above zero.")
+    lift = math.radians(float(params.get("lift_deg", 30)))
+    limit = int(params.get("tris_max", 5000))
+    rng = np.random.default_rng(int(params.get("seed", 0)))
+    share = _face_share(body, armature, _bone_family(armature, list(params["bones"])))
+    if params.get("avoid"):
+        share[_covered(body, [_get_object(n) for n in params["avoid"]], 0.08)] = 0.0
+    mesh = body.data
+    mesh.calc_loop_triangles()
+    tris = [t for t in mesh.loop_triangles if share[t.polygon_index] >= 0.5]
+    if not tris:
+        raise ValueError("No skin with these bones is left to put fur on.")
+    points = _world_vertices(body)
+    corner = np.array([t.vertices for t in tris])
+    a, b, c = points[corner[:, 0]], points[corner[:, 1]], points[corner[:, 2]]
+    cross = np.cross(b - a, c - a)
+    area = np.linalg.norm(cross, axis=1) / 2
+    tries = min(400_000, int(area.sum() / spacing**2 * 12) + 50)
+    pick = rng.choice(len(tris), tries, p=area / area.sum())
+    u, v = rng.random(tries), rng.random(tries)
+    flip = u + v > 1
+    u[flip], v[flip] = 1 - u[flip], 1 - v[flip]
+    roots = a[pick] + (b - a)[pick] * u[:, None] + (c - a)[pick] * v[:, None]
+    grid: dict[tuple, list[int]] = {}
+    chosen: list[int] = []
+    for i, p in enumerate(roots):  # no two closer than the spacing
+        cell = tuple((p // spacing).astype(int))
+        near = (j for dx in (-1, 0, 1) for dy in (-1, 0, 1) for dz in (-1, 0, 1) for j in grid.get((cell[0] + dx, cell[1] + dy, cell[2] + dz), ()))
+        if all(np.linalg.norm(roots[j] - p) >= spacing for j in near):
+            grid.setdefault(cell, []).append(i)
+            chosen.append(i)
+
+    names = [bone.name for bone in armature.data.bones if bone.use_deform]
+    weights = _read_weights(body, names)
+    layer = mesh.uv_layers.active
+    heads = {n: np.array(armature.matrix_world.to_3x3() @ (armature.data.bones[n].tail_local - armature.data.bones[n].head_local)) for n in names}
+    way = params.get("direction")
+    levels = [float(x) for x in params.get("lods") or [1.0]]
+    if any(not 0 < x <= 1 for x in levels) or sorted(levels, reverse=True) != levels:
+        raise ValueError("lods goes from more to less, each above 0 and up to 1: [1, 0.5, 0.25].")
+    rings, tuft_tris = ((0.0, 1.0), (0.45, 0.8)), 3 * 2 + 3
+    warnings = []
+    if len(chosen) * tuft_tris > limit:
+        warnings.append(f"{len(chosen)} tufts would be {len(chosen) * tuft_tris} triangles: kept the {limit // tuft_tris} that fit in tris_max. Raise spacing_m for an even result.")
+        chosen = chosen[: limit // tuft_tris]
+    made = []
+    for level, part in enumerate(levels):
+        some = chosen[: max(1, round(len(chosen) * part))]
+        grow = min(2.0, 1 / math.sqrt(part))  # fewer and larger, so that the outline holds
+        verts, faces, uvs, bind = [], [], [], []
+        for i in some:
+            t = tris[pick[i]]
+            normal = cross[pick[i]] / max(np.linalg.norm(cross[pick[i]]), 1e-12)
+            mix = np.array([1 - u[i] - v[i], u[i], v[i]])
+            weight = mix @ weights[list(t.vertices)]
+            flow = np.array(way, dtype=float) if way else sum(w * heads[n] / max(np.linalg.norm(heads[n]), 1e-9) for w, n in zip(weight, names) if w)
+            flow = flow - normal * float(flow @ normal)
+            if np.linalg.norm(flow) < 1e-6:
+                flow = np.cross(normal, [1.0, 0.0, 0.0])
+            flow = flow / max(np.linalg.norm(flow), 1e-9)
+            side = np.cross(normal, flow)
+            wild = np.random.default_rng(int(i) + 7919 * int(params.get("seed", 0)))
+            turn = wild.normal(0, 0.22)
+            flow = flow * math.cos(turn) + side * math.sin(turn)
+            side = np.cross(normal, flow)
+            long, wide = length * wild.uniform(0.75, 1.2) * grow, width * wild.uniform(0.8, 1.15) * grow / 2
+            base, first = roots[i] - normal * wide * 0.5, len(verts)
+            up = lambda s: flow * math.cos(lift) * long * s + normal * math.sin(lift) * long * s * (1 - 0.45 * s)  # noqa: E731, B023
+            for s, w in rings:
+                verts += [base + up(s) + side * wide * w, base + up(s) - side * wide * w, base + up(s) + normal * wide * 0.7 * w]
+            verts.append(base + up(1.0))
+            f = first
+            faces += [(f, f + 2, f + 5, f + 3), (f + 2, f + 1, f + 4, f + 5), (f + 1, f, f + 3, f + 4), (f + 3, f + 5, f + 6), (f + 5, f + 4, f + 6), (f + 4, f + 3, f + 6)]
+            if layer is not None:
+                at = sum(m * np.array(layer.uv[k].vector) for m, k in zip(mix, t.loops))
+                uvs += [at] * 21  # the corners of three quads and three triangles
+            bind.append(weight)
+        data = bpy.data.meshes.new(name)
+        data.from_pydata([tuple(x) for x in verts], [], faces)
+        data.validate()
+        if layer is not None:
+            own = data.uv_layers.new(name=layer.name)
+            own.uv.foreach_set("vector", np.array(uvs, dtype=np.float32).ravel())
+        data.polygons.foreach_set("use_smooth", [True] * len(data.polygons))
+        if mesh.materials:
+            data.materials.append(mesh.materials[int(params.get("material_index", 0))])
+        obj = bpy.data.objects.new(f"{name}_LOD{level}" if len(levels) > 1 else name, data)
+        bpy.context.collection.objects.link(obj)
+        # Outward faces, whatever the turn of the skin under them.
+        bm = bmesh.new()
+        try:
+            bm.from_mesh(data)
+            bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+            bm.to_mesh(data)
+        finally:
+            bm.free()
+        _write_weights(obj, names, _limit(np.repeat(np.array(bind), 7, axis=0)))
+        _bind(obj, armature)
+        _set_sources(obj, _get_sources(body))
+        obj[OPEN_PROP] = "fur"
+        made.append({"name": obj.name, "tufts": len(some), "triangles": len(some) * tuft_tris})
+    _save_blend(params.get("blend_out"))
+    return {"levels": made, "warnings": warnings}
+
+
+# ---------------------------------------------------------------- poses and clips
+
+def _role_bones(armature: Any) -> dict[str, list[Any]]:
+    out: dict[str, list[Any]] = {}
+    for name, role in bone_roles.roles({b.name: b.parent.name if b.parent else None for b in armature.data.bones}).items():
+        out.setdefault(role, []).append(armature.data.bones[name])
+    return out
+
+
+def _role_of(armature: Any, name: str) -> str:
+    return next((role for role, bones in _role_bones(armature).items() if any(b.name == name for b in bones)), "")
+
+
+def _find_bones(armature: Any, name: str) -> list[str]:
+    if name in armature.data.bones:
+        return [name]
+    return [b.name for b in _role_bones(armature).get(name.lower(), [])]
+
+
+def _reset_pose(armature: Any) -> None:
+    armature.data.pose_position = "POSE"
+    for bone in armature.pose.bones:
+        bone.matrix_basis = Matrix.Identity(4)
+
+
+def _turn(armature: Any, name: str, axis: Vector, degrees: float) -> None:
+    """Turn a bone about a world axis at its head, children along."""
+    bpy.context.view_layer.update()
+    bone = armature.pose.bones[name]
+    way = (armature.matrix_world.to_3x3().inverted() @ axis).normalized()
+    head = bone.matrix.translation.copy()
+    spin = Matrix.Translation(head) @ Matrix.Rotation(math.radians(degrees), 4, way) @ Matrix.Translation(-head)
+    bone.matrix = spin @ bone.matrix
+    bpy.context.view_layer.update()
+
+
+X, Y, Z = Vector((1, 0, 0)), Vector((0, 1, 0)), Vector((0, 0, 1))
+# (bone or role, axis, degrees). For `sides`, both, with the turns about Y and Z mirrored.
+POSES: dict[str, dict[str, list]] = {
+    "rest": {},
+    "arms_up": {"sides": [("shoulder", Y, -15), ("upper_arm", Y, -100)]},
+    "arms_crossed": {"sides": [("upper_arm", Z, -60), ("lower_arm", Z, -70)]},
+    "elbows_bent": {"sides": [("lower_arm", "bend", 120)]},
+    "squat": {"sides": [("upper_leg", X, -95), ("lower_leg", X, 115), ("foot", X, -20)], "one": [("spine", X, 20)]},
+    "stride": {"left": [("upper_leg", X, -45), ("lower_leg", X, 20)], "right": [("upper_leg", X, 35), ("lower_leg", X, 25)]},
+    "twist": {"one": [("spine", Z, 45), ("head", Z, 60)]},
+}
+
+
+def _apply_pose(armature: Any, name: str) -> bool:
+    """False when the skeleton has none of the bones of the pose."""
+    _reset_pose(armature)
+    if name == "rest":
+        return True
+    if name in {"chains_up", "chains_side"}:
+        chains = [b.name for b in armature.data.bones if re.search(r"\d\d(_[LR])?$", b.name) and not bone_roles.role(b.name)]
+        chains = [n for n in chains if not bone_roles.FINGERS.search(n.lower())]
+        for bone in chains:
+            _turn(armature, bone, X if name == "chains_up" else Z, 25)
+        return bool(chains)
+    if name == "fist":
+        fingers = [b.name for b in armature.data.bones if bone_roles.FINGERS.search(b.name.lower())]
+        for bone in fingers:
+            part = armature.data.bones[bone]
+            along = (armature.matrix_world.to_3x3() @ (part.tail_local - part.head_local)).normalized()
+            _turn(armature, bone, along.cross(-Z), 60)
+        return bool(fingers)
+    plan, any_bone = POSES[name], False
+    moves = [("", *m) for m in plan.get("one", [])]
+    moves += [(side + "_", *m) for side in ("left", "right") for m in plan.get("sides", []) + plan.get(side, [])]
+    for prefix, role, axis, degrees in moves:
+        bones = _role_bones(armature).get(prefix + role, [])
+        for bone in bones:
+            any_bone = True
+            if axis == "bend":
+                along = (armature.matrix_world.to_3x3() @ (bone.tail_local - bone.head_local)).normalized()
+                _turn(armature, bone.name, along.cross(-Y), degrees)
+                continue
+            mirrored = axis is not X and prefix == "right_"
+            _turn(armature, bone.name, axis, (-degrees if mirrored else degrees) / (len(bones) if not prefix else 1))
+    return any_bone
+
+
+def _posed(obj: Any) -> Any:
+    ready = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    mesh = ready.to_mesh()
+    try:
+        out = np.empty(len(mesh.vertices) * 3)
+        mesh.vertices.foreach_get("co", out)
+    finally:
+        ready.to_mesh_clear()
+    world = np.array(obj.matrix_world)
+    return out.reshape(-1, 3) @ world[:3, :3].T + world[:3, 3]
+
+
+def _skin_under(points: Any, body_points: Any, faces: list) -> Any:
+    """The face of the skin that each point of the cloth lies over, at rest."""
+    tree = BVHTree.FromPolygons([Vector(p) for p in body_points], faces, epsilon=0.0)
+    return np.array([tree.find_nearest(Vector(p))[2] for p in points])
+
+
+def _sunk(points: Any, body_points: Any, faces: list, under: Any, depth: float) -> Any:
+    """Cloth behind the skin it lies over. Compared with its own skin: an arm against the chest is not a fault."""
+    used = np.unique(under)
+    place, normal = np.zeros((len(faces), 3)), np.zeros((len(faces), 3))
+    for i in used:
+        ring = body_points[list(faces[i])]
+        place[i] = ring.mean(axis=0)
+        way = np.cross(ring[1] - ring[0], ring[2] - ring[0]) if len(ring) == 3 else np.cross(ring[2] - ring[0], ring[3] - ring[1])
+        normal[i] = way / max(np.linalg.norm(way), 1e-12)
+    return ((points - place[under]) * normal[under]).sum(axis=1) < -depth
+
+
+def op_rig_pose_test(params: dict[str, Any]) -> dict[str, Any]:
+    """Bend the character, measure what went wrong and render it. The file is not changed."""
+    _load_or_reset_blend(params.get("blend_in"))
+    armature = _armature(params)
+    meshes = [o for o in _get_mesh_objects(params.get("object_names")) if o.find_armature() is armature and _lod_level(o.name) == 0 and not _is_helper(o.name)]
+    if not meshes:
+        raise ValueError(f"No mesh follows '{armature.name}'.")
+    known = [*POSES, "fist", "chains_up", "chains_side"]
+    wanted = list(params.get("poses") or known)
+    wrong = [p for p in wanted if p not in known]
+    if wrong:
+        raise ValueError(f"Unknown poses: {', '.join(wrong)}. Available: {', '.join(known)}.")
+    if armature.animation_data:
+        armature.animation_data_clear()
+    body = _get_object(params["body"]) if params.get("body") else None
+    garments = [o for o in meshes if body is not None and o is not body and (GARMENT_PROP in o or o.name in (params.get("garments") or []))]
+    if params.get("body") and not garments:
+        garments = [o for o in meshes if o is not body]
+    _apply_pose(armature, "rest")
+    bpy.context.view_layer.update()
+    rest = {o.name: _posed(o) for o in meshes}
+    size = max(float(np.ptp(np.concatenate(list(rest.values())), axis=0).max()), 1e-6)
+    faces = [tuple(p.vertices) for p in body.data.polygons] if body else []
+    depth = float(params.get("clip_depth_m", 0.002))
+    under = {g.name: _skin_under(rest[g.name], rest[body.name], faces) for g in garments}
+    before = {n: _sunk(rest[n], rest[body.name], faces, u, depth) for n, u in under.items()}
+    out_dir = Path(params["output_dir"])
+    images, report, skipped, warnings = [], [], [], []
+    for pose in wanted:
+        if not _apply_pose(armature, pose):
+            skipped.append(pose)
+            continue
+        entry: dict[str, Any] = {"pose": pose, "stretched_edges_percent": {}, "volume_change_percent": {}}
+        now = {o.name: _posed(o) for o in meshes}
+        for obj in meshes:
+            edges = _edges(obj)
+            if len(now[obj.name]) != len(rest[obj.name]) or not len(edges):
+                continue
+            old = np.linalg.norm(rest[obj.name][edges[:, 0]] - rest[obj.name][edges[:, 1]], axis=1)
+            new = np.linalg.norm(now[obj.name][edges[:, 0]] - now[obj.name][edges[:, 1]], axis=1)
+            # Of the edges that this pose moves: a torn wrist must not get lost in a still body.
+            far = np.linalg.norm(now[obj.name] - rest[obj.name], axis=1) > size * 0.01
+            real = (old > size * 1e-5) & (far[edges[:, 0]] | far[edges[:, 1]])
+            ratio = new[real] / old[real]
+            entry["stretched_edges_percent"][obj.name] = round(float(((ratio > 2.5) | (ratio < 0.2)).mean() * 100), 2) if real.sum() > 20 else 0.0
+            volume = _volume(rest[obj.name], obj)
+            if volume is not None:
+                entry["volume_change_percent"][obj.name] = round((_volume(now[obj.name], obj) / volume - 1) * 100, 1)
+        if garments:
+            entry["cloth_under_skin_percent"] = {
+                n: round(float((_sunk(now[n], now[body.name], faces, u, depth) & ~before[n]).mean() * 100), 2) for n, u in under.items()
+            }
+        for name, value in entry["stretched_edges_percent"].items():
+            if value > 2:
+                warnings.append(f"{pose}: {value}% of the edges of '{name}' that move are torn or crushed.")
+        for name, value in entry["volume_change_percent"].items():
+            if value < -15:
+                warnings.append(f"{pose}: '{name}' lost {-value}% of its volume.")
+        for name, value in entry.get("cloth_under_skin_percent", {}).items():
+            if value > 1:
+                warnings.append(f"{pose}: {value}% of '{name}' went under the skin.")
+        shown = _render_views({
+            "output_dir": str(out_dir), "object_names": [o.name for o in meshes if HIDDEN_PROP not in o], "mode": params.get("mode", "clay"),
+            "angles_deg": params.get("angles_deg", [300]), "resolution": params.get("resolution", [420, 420]),
+            "samples": params.get("samples", 8), "name": f"pose_{pose}", "evaluated": True, "elevation": 0.2, "sheet": False,
+        })
+        images += shown["images"]
+        report.append(entry)
+    return {
+        "poses": report, "skipped": skipped, "images": images,
+        "contact_sheet": _contact_sheet(images, out_dir / "poses_sheet.png"), "warnings": warnings,
+        "next": "Open the sheet. The numbers find a tear or a crossing; only looking finds a shoulder that bends in the wrong place.",
+    }
+
+
+def _volume(points: Any, obj: Any) -> float | None:
+    """Only of a closed mesh; of an open one it means nothing."""
+    if "meshmind_open" not in obj:
+        bm = bmesh.new()
+        try:
+            bm.from_mesh(obj.data)
+            obj["meshmind_open"] = any(not e.is_manifold for e in bm.edges)
+        finally:
+            bm.free()
+    if obj["meshmind_open"]:
+        return None
+    obj.data.calc_loop_triangles()
+    t = np.array([x.vertices[:] for x in obj.data.loop_triangles])
+    value = float(np.einsum("ij,ij->i", points[t[:, 0]], np.cross(points[t[:, 1]], points[t[:, 2]])).sum() / 6)
+    return value if abs(value) > 1e-12 else None
+
+
+def _new_action(armature: Any, name: str) -> Any:
+    old = bpy.data.actions.get(name)
+    if old is not None:
+        bpy.data.actions.remove(old)
+    data = armature.animation_data or armature.animation_data_create()
+    action = bpy.data.actions.new(name)
+    action.use_fake_user = True  # kept in the file with no one playing it
+    data.action = action
+    for bone in armature.pose.bones:
+        bone.rotation_mode = "QUATERNION"
+    return action
+
+
+def _key(armature: Any, frame: float, before: dict[str, Quaternion], moving: set[str]) -> None:
+    for bone in armature.pose.bones:
+        # The same turn has two signs: keep the one that does not spin between two keys.
+        if bone.name in before and before[bone.name].dot(bone.rotation_quaternion) < 0:
+            bone.rotation_quaternion.negate()
+        before[bone.name] = bone.rotation_quaternion.copy()
+        bone.keyframe_insert("rotation_quaternion", frame=frame)
+        if bone.name in moving:
+            bone.keyframe_insert("location", frame=frame)
+
+
+def _fps() -> float:
+    render = bpy.context.scene.render
+    return render.fps / render.fps_base
+
+
+def op_clip_create(params: dict[str, Any]) -> dict[str, Any]:
+    """A clip from poses written as turns of bones. For tails, ears, wings and simple movements."""
+    _load_or_reset_blend(params.get("blend_in"))
+    armature, name = _armature(params), str(params["name"])
+    keys = sorted(params["keys"], key=lambda k: float(k["time"]))
+    loop = bool(params.get("loop", False))
+    if len(keys) < 2 or float(keys[-1]["time"]) <= float(keys[0]["time"]):
+        raise ValueError("A clip needs at least two keys at different times.")
+    axes = {"x": X, "y": Y, "z": Z}
+    _new_action(armature, name)
+    before: dict[str, Quaternion] = {}
+    moving = {n for key in keys for n in (key.get("moves") or {})}
+    moving = {b for n in moving for b in _find_bones(armature, n)}
+    fps, start = _fps(), float(keys[0]["time"])
+    for i, key in enumerate(keys):
+        source = keys[0] if loop and i == len(keys) - 1 else key  # the last equals the first, or the loop jumps
+        _reset_pose(armature)
+        order = {b.name: n for n, b in enumerate(armature.data.bones)}
+        turns = []
+        for bone, degrees in (source.get("turns") or {}).items():
+            found = _find_bones(armature, bone)
+            if not found:
+                raise ValueError(f"No bone '{bone}'. The skeleton has: {', '.join(order)}")
+            turns += [(order[f], f, degrees) for f in found]
+        for _, bone, degrees in sorted(turns):  # parents first
+            for axis, value in zip("xyz", degrees):
+                if value:
+                    _turn(armature, bone, axes[axis], float(value))
+        for bone, shift in (source.get("moves") or {}).items():
+            for found in _find_bones(armature, bone):
+                pose = armature.pose.bones[found]
+                pose.matrix = Matrix.Translation(armature.matrix_world.to_3x3().inverted() @ Vector(shift)) @ pose.matrix
+                bpy.context.view_layer.update()
+        _key(armature, 1 + (float(key["time"]) - start) * fps, before, moving)
+    return _finish_clip(params, armature, name, loop, [])
+
+
+def _finish_clip(params: dict[str, Any], armature: Any, name: str, loop: bool, warnings: list[str], **extra: Any) -> dict[str, Any]:
+    action = bpy.data.actions[name]
+    first, last = action.frame_range
+    action.use_frame_range = True
+    action.frame_start, action.frame_end = first, last
+    action.use_cyclic = loop
+    scene = bpy.context.scene
+    scene.frame_start, scene.frame_end = int(first), int(math.ceil(last))
+    scene.frame_set(int(first))
+    _save_blend(params.get("blend_out"))
+    return {
+        "clip": name, "armature": armature.name, "frames": int(round(last - first)) + 1, "seconds": round((last - first) / _fps(), 3),
+        "loop": loop, "clips_in_scene": sorted(a.name for a in bpy.data.actions), **extra, "warnings": warnings,
+    }
+
+
+def _import_motion(path: Path) -> list[Any]:
+    before = set(bpy.data.objects)
+    suffix = path.suffix.lower()
+    if suffix == ".bvh":
+        bpy.ops.import_anim.bvh(filepath=str(path), update_scene_fps=False, update_scene_duration=False, use_fps_scale=True, rotate_mode="QUATERNION", axis_forward="-Z", axis_up="Y")
+    elif suffix in {".glb", ".gltf"}:
+        bpy.ops.import_scene.gltf(filepath=str(path))
+    elif suffix == ".fbx":
+        (bpy.ops.wm.fbx_import if hasattr(bpy.ops.wm, "fbx_import") else bpy.ops.import_scene.fbx)(filepath=str(path))
+    else:
+        raise ValueError(f"Unsupported clip format: {suffix} (use .bvh, .glb or .fbx)")
+    return [o for o in bpy.data.objects if o not in before]
+
+
+def _direction(armature: Any, bone: Any) -> Vector:
+    """Where the limb goes: to the next joint, since the tail of an imported bone may point anywhere."""
+    role = _role_of(armature, bone.name)
+    after = {"upper_arm": "lower_arm", "lower_arm": "hand", "upper_leg": "lower_leg", "lower_leg": "foot", "foot": "toe", "shoulder": "upper_arm"}
+    tail = bone.tail_local
+    if role and "_" in role:
+        side, part = role.split("_", 1)
+        following = _role_bones(armature).get(f"{side}_{after.get(part)}")
+        if following:
+            tail = following[0].head_local
+    return (armature.matrix_world.to_3x3() @ (tail - bone.head_local)).normalized()
+
+
+def op_clip_import(params: dict[str, Any]) -> dict[str, Any]:
+    """Pass a clip of another skeleton to this one, bone by bone, by what each bone is."""
+    _load_or_reset_blend(params.get("blend_in"))
+    path = Path(params["path"])
+    if not path.is_file():
+        raise FileNotFoundError(f"Clip not found: {path}")
+    target = _armature(params)
+    kept = set(bpy.data.actions)
+    came = _import_motion(path)
+    try:
+        rigs = [o for o in came if o.type == "ARMATURE"]
+        if not rigs:
+            raise ValueError(f"No skeleton in {path.name}.")
+        source = rigs[0]
+        actions = [a for a in bpy.data.actions if a not in kept]
+        if params.get("source_clip"):
+            actions = [a for a in actions if a.name == params["source_clip"]] or actions
+            if actions[0].name != params["source_clip"]:
+                raise ValueError(f"No clip '{params['source_clip']}' in the file. It has: {', '.join(a.name for a in actions)}")
+        elif source.animation_data and source.animation_data.action in actions:
+            actions = [source.animation_data.action]
+        if not actions:
+            raise ValueError(f"No movement in {path.name}.")
+        report, warnings = _retarget(params, source, actions[0], target)
+    finally:
+        for obj in came:
+            bpy.data.objects.remove(obj)
+        # The clip of the other skeleton stays out of the file; so do its meshes and materials.
+        for action in [a for a in bpy.data.actions if a not in kept and a.name != str(params["name"])]:
+            bpy.data.actions.remove(action)
+        bpy.data.orphans_purge(do_local_ids=True, do_linked_ids=True, do_recursive=True)
+    return _finish_clip(params, target, str(params["name"]), bool(params.get("loop", False)), warnings, **report)
+
+
+def _retarget(params: dict[str, Any], source: Any, motion: Any, target: Any) -> tuple[dict[str, Any], list[str]]:
+    warnings: list[str] = []
+    data = source.animation_data or source.animation_data_create()
+    data.action = motion
+    if data.action_slot is None and motion.slots:
+        data.action_slot = motion.slots[0]
+    for track in list(data.nla_tracks):
+        data.nla_tracks.remove(track)
+    source_roles, target_roles = _role_bones(source), _role_bones(target)
+    names = {str(k): str(v) for k, v in (params.get("bone_map") or {}).items()}
+    pairs: dict[str, str] = {}
+    for role, bones in target_roles.items():
+        theirs = source_roles.get(role)
+        if not theirs:
+            continue
+        for i, bone in enumerate(bones):
+            # Spines have other counts: spread them, ends with ends.
+            pick = round(i * (len(theirs) - 1) / max(1, len(bones) - 1)) if len(bones) > 1 else len(theirs) - 1
+            pairs[bone.name] = theirs[pick].name
+    for mine, theirs in names.items():
+        if mine not in target.data.bones or theirs not in source.data.bones:
+            raise ValueError(f"bone_map: '{mine}' has to be a bone of the character, and '{theirs}' one of the clip ({', '.join(b.name for b in source.data.bones)}).")
+        pairs[mine] = theirs
+    for bone in [b.name for b in target.data.bones if bone_roles.FINGERS.search(b.name.lower())]:
+        same = [b.name for b in source.data.bones if bone_roles.side(b.name) == bone_roles.side(bone) or re.sub(r"\W|_|0|hand", "", b.name.lower()) == re.sub(r"\W|_|0", "", bone.lower())]
+        if bone not in pairs and same:
+            pairs[bone] = same[0]
+    if len(pairs) < 3:
+        raise ValueError(f"Only {len(pairs)} bones were recognized. Pass bone_map with your bone and theirs. The clip has: {', '.join(b.name for b in source.data.bones)}")
+
+    scene = bpy.context.scene
+    fps = _fps()
+    # The importers bring the frames already in the rate of the scene.
+    first, last = motion.frame_range
+    steps = max(1, int(round(last - first)))
+    if steps > 5000:
+        raise ValueError(f"The clip has {steps} frames. Pass a shorter one.")
+
+    s_world, t_world = source.matrix_world.to_quaternion(), target.matrix_world.to_quaternion()
+    s_rest = {n: s_world @ source.data.bones[n].matrix_local.to_quaternion() for n in set(pairs.values())}
+    t_rest = {n: t_world @ target.data.bones[n].matrix_local.to_quaternion() for n in pairs}
+    # The two may not look the same way: compare the line from hip to hip.
+    here, there = _facing(target, target_roles), _facing(source, source_roles)
+    facing = here.rotation_difference(there) if here is not None and there is not None else Quaternion()
+    back = facing.inverted()
+    aim: dict[str, Quaternion] = {}
+    for mine, theirs in pairs.items():
+        role = _role_of(target, mine).split("_", 1)[-1]
+        if role in {"upper_arm", "lower_arm", "hand", "upper_leg", "lower_leg"}:
+            a, b = _direction(target, target.data.bones[mine]), back @ _direction(source, source.data.bones[theirs])
+            # Bent legs at rest, as of an animal on its toes, keep their bend.
+            keep = role.endswith("leg") and a.angle(b) > math.radians(15) or role == "hand" and a.angle(b) > math.radians(60)
+            aim[mine] = Quaternion() if keep else a.rotation_difference(b)
+        else:
+            aim[mine] = Quaternion()
+
+    ratio = _hip_height(target, target_roles) / _hip_height(source, source_roles)
+    hips = next((b.name for b in target_roles.get("hips", [])), None)
+    theirs_hips = pairs.get(hips) if hips else None
+    rest_place = source.matrix_world @ source.data.bones[theirs_hips].head_local if theirs_hips else Vector()
+    in_place, loop = bool(params.get("in_place", False)), bool(params.get("loop", False))
+
+    turns: list[dict[str, Quaternion]] = []
+    places: list[Vector] = []
+    for step in range(steps + 1):
+        scene.frame_set(int(first) + step, subframe=0.0)
+        bpy.context.view_layer.update()
+        frame = {}
+        for mine, theirs in pairs.items():
+            now = s_world @ source.pose.bones[theirs].matrix.to_quaternion()
+            moved = back @ (now @ s_rest[theirs].inverted()) @ facing
+            frame[mine] = moved @ aim[mine] @ t_rest[mine]
+        turns.append(frame)
+        if theirs_hips:
+            places.append(back @ (source.matrix_world @ source.pose.bones[theirs_hips].head - rest_place) * ratio)
+        else:
+            places.append(Vector())
+    travel = places[-1] - places[0]
+    if in_place:
+        places = [p - Vector((travel.x, travel.y, 0)) * (i / steps) - Vector((places[0].x, places[0].y, 0)) for i, p in enumerate(places)]
+    if loop:
+        blend = max(2, min(steps // 3, int(fps * 0.25)))
+        for k in range(blend + 1):
+            share, i = 0.5 - 0.5 * math.cos(math.pi * k / blend), steps - blend + k
+            for mine in pairs:
+                turns[i][mine] = turns[i][mine].slerp(turns[0][mine] if turns[i][mine].dot(turns[0][mine]) >= 0 else -turns[0][mine], share)
+            goal = places[0] + (Vector((0, 0, 0)) if in_place else Vector((travel.x, travel.y, 0)))
+            places[i] = places[i].lerp(goal, share)
+
+    follow = _followers(target, set(pairs)) if params.get("follow_through", True) else []
+    name = str(params["name"])
+    old = [(a, a.name) for a in bpy.data.actions if a.name == name and a is not motion]
+    for action, _ in old:
+        bpy.data.actions.remove(action)
+    if motion.name == name:
+        motion.name = name + "_source"
+    _new_action(target, name)
+    order = [b.name for b in target.data.bones if b.name in pairs]
+    before: dict[str, Quaternion] = {}
+    late: dict[str, Quaternion] = {}
+    lowest: list[float] = []
+    feet = [b.name for side in ("left", "right") for part in ("foot", "toe") for b in target_roles.get(f"{side}_{part}", [])]
+    rest_low = min(((target.matrix_world @ p).z for n in feet for p in (target.data.bones[n].head_local, target.data.bones[n].tail_local)), default=0.0)
+    unturn = t_world.inverted()
+    into = target.matrix_world.to_3x3().inverted()
+    rounds = 2 if loop and follow else 1  # the first round only gives the tail its speed
+    for turn_round in range(rounds):
+        for step in range(steps + 1):
+            _reset_pose(target)
+            for mine in order:
+                bone = target.pose.bones[mine]
+                bpy.context.view_layer.update()
+                place = bone.matrix.translation.copy()
+                if mine == hips:
+                    place += into @ places[step]
+                bone.matrix = Matrix.LocRotScale(place, unturn @ turns[step][mine], None)
+            bpy.context.view_layer.update()
+            for mine, stiff in follow:
+                bone = target.pose.bones[mine]
+                goal = bone.matrix.to_quaternion()
+                past = late.get(mine, goal)
+                late[mine] = past.slerp(goal if past.dot(goal) >= 0 else -goal, stiff)
+                bone.matrix = Matrix.LocRotScale(bone.matrix.translation, late[mine], None)
+                bpy.context.view_layer.update()
+            if turn_round == rounds - 1:
+                lowest.append(min(((target.matrix_world @ p).z for n in feet for p in (target.pose.bones[n].head, target.pose.bones[n].tail)), default=rest_low))
+                _key(target, 1 + step, before, {hips} if hips else set())
+    if hips and lowest:
+        # The lowest point of the whole clip touches the ground where the foot rested.
+        lift = rest_low - float(np.percentile(lowest, 5))
+        if abs(lift) > 1e-4:
+            _raise_hips(target, name, hips, into @ Vector((0, 0, lift)))
+    if loop and follow:
+        _close(target, name, [m for m, _ in follow])
+    sources = [{"kind": "clip", "file": Path(params["path"]).name, "license": str(params.get("license_id") or "unknown")}]
+    if params.get("source_url"):
+        sources[0]["url"] = str(params["source_url"])
+    if params.get("sources"):
+        sources = params["sources"]
+    for obj in _get_mesh_objects():
+        if obj.find_armature() is target:
+            _set_sources(obj, _get_sources(obj) + sources)
+    unmoved = [b.name for b in target.data.bones if b.use_deform and b.name not in pairs and b.name not in {m for m, _ in follow}]
+    if unmoved:
+        warnings.append(f"Bones that this clip does not move: {', '.join(unmoved)}.")
+    if sources[0]["license"] == "unknown":
+        warnings.append("The license of the clip is not known: pass license_id, or the asset is not cleared for commercial use.")
+    return {
+        "mapped_bones": pairs, "follow_through": [m for m, _ in follow], "travel_m": [round(float(x), 3) for x in travel],
+        # In place, the ground passes under the feet: sliding is right.
+        "foot_slide_cm": None if in_place else _foot_slide(target, target_roles, steps, rest_low),
+    }, warnings
+
+
+def _facing(rig: Any, roles: dict[str, list[Any]]) -> Quaternion | None:
+    """The turn about Z that takes +X to the line from the right hip to the left one."""
+    left, right = roles.get("left_upper_leg"), roles.get("right_upper_leg")
+    if not left or not right:
+        return None
+    line = rig.matrix_world.to_3x3() @ (left[0].head_local - right[0].head_local)
+    return Quaternion((0, 0, 1), math.atan2(line.y, line.x))
+
+
+def _hip_height(rig: Any, roles: dict[str, list[Any]]) -> float:
+    hips, feet = roles.get("hips"), roles.get("left_foot") or roles.get("right_foot")
+    ends = [(rig.matrix_world @ b.head_local).z for b in rig.data.bones]
+    low = min(min(ends), (rig.matrix_world @ feet[0].head_local).z) if feet else min(ends)
+    top = (rig.matrix_world @ hips[0].head_local).z if hips else max(ends)
+    return max(top - low, 1e-3)
+
+
+def _followers(rig: Any, mapped: set[str]) -> list[tuple[str, float]]:
+    """Tail, ears and other chains: they arrive later than what carries them, the tip the latest."""
+    out = []
+    for bone in rig.data.bones:
+        if bone.name in mapped or not bone.use_deform or bone_roles.role(bone.name) or bone_roles.FINGERS.search(bone.name.lower()):
+            continue
+        depth, parent = 0, bone.parent
+        while parent is not None and parent.name not in mapped and parent.use_deform:
+            depth, parent = depth + 1, parent.parent
+        if parent is not None and re.search(r"\d\d(_[LR])?$", bone.name):
+            out.append((bone.name, max(0.18, 0.5 - depth * 0.07)))
+    return out
+
+
+def _curves(rig: Any, name: str) -> list[Any]:
+    action = bpy.data.actions[name]
+    slot = rig.animation_data.action_slot
+    return [c for layer in action.layers for strip in layer.strips for bag in [strip.channelbag(slot)] if bag for c in bag.fcurves]
+
+
+def _raise_hips(rig: Any, name: str, hips: str, shift: Vector) -> None:
+    own = rig.data.bones[hips].matrix_local.to_3x3().inverted() @ shift
+    for curve in _curves(rig, name):
+        if curve.data_path == f'pose.bones["{hips}"].location':
+            for key in curve.keyframe_points:
+                key.co.y += own[curve.array_index]
+            curve.update()
+
+
+def _close(rig: Any, name: str, bones: list[str]) -> None:
+    for curve in _curves(rig, name):
+        if any(curve.data_path == f'pose.bones["{b}"].rotation_quaternion' for b in bones):
+            points = curve.keyframe_points
+            gap, count = points[0].co.y - points[-1].co.y, len(points)
+            for i, key in enumerate(points):
+                key.co.y += gap * (i / (count - 1)) ** 4
+            curve.update()
+
+
+def _foot_slide(rig: Any, roles: dict[str, list[Any]], steps: int, ground: float) -> dict[str, float]:
+    """How far a foot on the ground moves between two frames, at worst."""
+    out = {}
+    for side in ("left", "right"):
+        bones = roles.get(f"{side}_toe") or roles.get(f"{side}_foot")
+        if not bones:
+            continue
+        spots = []
+        for step in range(steps + 1):
+            bpy.context.scene.frame_set(1 + step)
+            spots.append(np.array(rig.matrix_world @ rig.pose.bones[bones[0].name].head))
+        spots = np.array(spots)
+        down = spots[:, 2] < ground + 0.03
+        both = down[1:] & down[:-1]
+        jump = np.linalg.norm(np.diff(spots[:, :2], axis=0), axis=1)
+        out[side] = round(float(jump[both].max() * 100), 1) if both.any() else 0.0
+    return out
+
+
+def op_clip_preview(params: dict[str, Any]) -> dict[str, Any]:
+    """Frames of a clip side by side."""
+    _load_or_reset_blend(params.get("blend_in"))
+    name = str(params["clip"])
+    action = bpy.data.actions.get(name)
+    if action is None:
+        raise ValueError(f"No clip '{name}'. The scene has: {', '.join(a.name for a in bpy.data.actions) or 'none'}")
+    movers = []
+    for obj in bpy.data.objects:
+        slot = next((s for s in action.slots if s.name_display == obj.name), None)
+        if obj.type == "ARMATURE" or slot is not None:
+            data = obj.animation_data or obj.animation_data_create()
+            data.action = action
+            if slot is not None:
+                data.action_slot = slot
+            elif data.action_slot is None and action.slots:
+                data.action_slot = action.slots[0]
+            movers.append(obj)
+    count = max(2, min(16, int(params.get("frames", 8))))
+    first, last = action.frame_range
+    images = []
+    out = Path(params["output_dir"])
+    for i in range(count):
+        # A clip that loops ends as it starts: the last frame would be shown twice.
+        share = i / (count if action.use_cyclic else count - 1)
+        bpy.context.scene.frame_set(int(round(first + (last - first) * share)))
+        images += _render_views({
+            "output_dir": str(out), "object_names": params.get("object_names"), "mode": params.get("mode", "clay"),
+            "angles_deg": [int(params.get("angle_deg", 0))], "resolution": params.get("resolution", [360, 360]),
+            "samples": 8, "name": f"clip_{name}_{i:02d}", "evaluated": True, "elevation": 0.15, "sheet": False, "wide": 1.15,
+        })["images"]
+    return {"clip": name, "images": images, "contact_sheet": _contact_sheet(images, out / f"clip_{name}_sheet.png", columns=4)}
+
+
+# ---------------------------------------------------------------- parts that move
+
+def op_part_set_joint(params: dict[str, Any]) -> dict[str, Any]:
+    """Put the pivot of a rigid part where it turns or slides, and say how far it goes."""
+    _load_or_reset_blend(params.get("blend_in"))
+    obj = _get_object(str(params["object_name"]))
+    if obj.find_armature() is not None:
+        raise ValueError(f"'{obj.name}' follows a skeleton. A joint is for a rigid part.")
+    kind, axis = str(params["type"]).lower(), str(params["axis"]).lower()
+    if kind not in {"hinge", "slide", "spin"} or axis not in {"x", "y", "z"}:
+        raise ValueError("type is hinge, slide or spin; axis is x, y or z.")
+    low, high = float(params.get("min", 0.0)), float(params.get("max", 360.0 if kind == "spin" else 0.0))
+    if high <= low:
+        raise ValueError("max has to be above min: degrees for hinge, meters for slide.")
+    _make_single_user(obj)
+    points = _world_vertices(obj)
+    pivot = params.get("pivot", "center")
+    corner, size = points.min(axis=0), np.ptp(points, axis=0)
+    if isinstance(pivot, str):
+        # "min_y max_z": the middle of the part, moved to these sides.
+        place = corner + size / 2
+        for word in pivot.lower().split():
+            match = re.fullmatch(r"(min|max)_([xyz])", word)
+            if match:
+                i = "xyz".index(match[2])
+                place[i] = corner[i] + (size[i] if match[1] == "max" else 0)
+            elif word != "center":
+                raise ValueError("pivot is a point [x, y, z], 'center', or sides such as 'max_y min_z'.")
+    else:
+        place = np.array([float(v) for v in pivot])
+    spot = Vector(place)
+    followers = [(c, c.matrix_world.copy()) for c in obj.children]
+    parent = _get_object(str(params["parent"])) if params.get("parent") else obj.parent
+    above = parent
+    while above is not None:
+        if above is obj:
+            raise ValueError(f"'{parent.name}' already hangs from '{obj.name}'.")
+        above = above.parent
+    obj.data.transform(Matrix.Translation(-spot) @ obj.matrix_world, shape_keys=True)
+    if obj.matrix_world.determinant() < 0:
+        obj.data.flip_normals()
+    obj.parent = parent
+    if parent is not None:
+        obj.matrix_parent_inverse = Matrix.Identity(4)
+    obj.rotation_mode = "XYZ"
+    obj.matrix_world = Matrix.Translation(spot)
+    bpy.context.view_layer.update()
+    for child, world in followers:
+        child.matrix_world = world
+    joint = {
+        "part": obj.name, "type": kind, "axis": axis.upper(), "axes": "Blender: Z up, front -Y",
+        ("min_m" if kind == "slide" else "min_deg"): low, ("max_m" if kind == "slide" else "max_deg"): high,
+        "parent": parent.name if parent else None, "pivot": [round(float(v), 4) for v in place],
+    }
+    obj[JOINT_PROP] = json.dumps(joint)
+    if params.get("clip"):
+        _joint_clip(obj, joint, str(params["clip"]), float(params.get("seconds", 1.0)))
+    _save_blend(params.get("blend_out"))
+    joints = [json.loads(o[JOINT_PROP]) for o in bpy.data.objects if JOINT_PROP in o]
+    return {"joint": joint, "all_joints": joints, "warnings": []}
+
+
+def _joint_clip(obj: Any, joint: dict[str, Any], name: str, seconds: float) -> None:
+    """Several parts may share a clip: each has its own slot in it."""
+    action = bpy.data.actions.get(name) or bpy.data.actions.new(name)
+    action.use_fake_user = True
+    data = obj.animation_data or obj.animation_data_create()
+    data.action = action
+    slot = next((s for s in action.slots if s.name_display == obj.name), None) or action.slots.new("OBJECT", obj.name)
+    data.action_slot = slot
+    index, last = "XYZ".index(joint["axis"]), 1 + seconds * _fps()
+    path = "location" if joint["type"] == "slide" else "rotation_euler"
+    values = getattr(obj, path)
+    start = values[index]
+    low = joint.get("min_m", math.radians(joint.get("min_deg", 0)))
+    high = joint.get("max_m", math.radians(joint.get("max_deg", 0)))
+    for share, frame in ((0, 1), (0.5, (1 + last) / 2), (1, last)) if joint["type"] == "spin" else ((0, 1), (1, last)):
+        values[index] = start + low + (high - low) * share
+        obj.keyframe_insert(path, frame=frame)
+    if joint["type"] == "spin":
+        bag = next(b for layer in action.layers for strip in layer.strips for b in [strip.channelbag(slot)] if b)
+        for curve in bag.fcurves:
+            for key in curve.keyframe_points:
+                key.interpolation = "LINEAR"
+        action.use_cyclic = True
+    values[index] = start
+    data.action = None  # at rest until the game plays it
+
+
+OPERATIONS = {
+    "rig_landmarks": op_rig_landmarks,
+    "rig_create": op_rig_create,
+    "rig_rename_bones": op_rig_rename_bones,
+    "rig_transfer_weights": op_rig_transfer_weights,
+    "rig_pose_test": op_rig_pose_test,
+    "garment_from_body": op_garment_from_body,
+    "body_hide_covered": op_body_hide_covered,
+    "fur_tufts": op_fur_tufts,
+    "clip_create": op_clip_create,
+    "clip_import": op_clip_import,
+    "clip_preview": op_clip_preview,
+    "part_set_joint": op_part_set_joint,
+}

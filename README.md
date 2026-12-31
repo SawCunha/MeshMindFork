@@ -7,7 +7,7 @@
 ![Blender](https://img.shields.io/badge/Blender-5.2%20LTS-orange)
 ![MCP](https://img.shields.io/badge/interface-MCP-purple)
 
-> **Status do projeto:** **Fases 1 e 2 concluídas (`v0.5.0`)** — núcleo MCP (`stdio`), perfil `games_pc`, segurança (`--disable-autoexec`, `blender_exec_python` *opt-in*), `.provenance.json`, *Quality Gate* (`bmesh`/`trimesh`/`scipy`/`gltf-validator`), integração **Sculta (`v0.6.0+`, MIT) → Blender**, **adaptadores neurais plugáveis** (`Pixal3D`, `TRELLIS.2`, `PartCrafter`, `TripoSR` MIT + *opt-in* `SF3D`/`Hunyuan3D`), **Pixel Match**, **Prop Sheets**, *delighting* de albedo, validação perceptual/Chamfer, *bake* Cycles/ORM, preview 4 vistas e exportação `GLB`/`FBX` com verificação *round-trip*.
+> **Status do projeto:** **Fases 1 e 2 concluídas (`v0.5.0`)** — núcleo MCP (`stdio`), perfil `games_pc`, segurança (`--disable-autoexec`, `blender_exec_python` *opt-in*), `.provenance.json`, *Quality Gate* (`bmesh`/`trimesh`/`scipy`/`gltf-validator`), integração **Sculta (`v0.6.0+`, MIT) → Blender**, **adaptadores neurais plugáveis** (`Pixal3D`, `TRELLIS.2`, `PartCrafter`, `TripoSR` MIT + *opt-in* `SF3D`/`Hunyuan3D`), **personagens** (esqueleto, pesos, roupa, pelo, animação e partes móveis), **Pixel Match**, **Prop Sheets**, *delighting* de albedo, validação perceptual/Chamfer, *bake* Cycles/ORM, preview 4 vistas e exportação `GLB`/`FBX` com verificação *round-trip*.
 
 ---
 
@@ -102,6 +102,8 @@ A especificação completa da arquitetura, regras de topologia/UV/PBR, contratos
 Para criar ou mudar uma skill, siga **[docs/skills.md](./docs/skills.md)**: construção e validação.
 
 Para criar modelos a partir de imagens, instale um gerador e ligue-o: **[docs/neural.md](./docs/neural.md)**.
+
+Para esqueleto, roupa, pelo, animação e partes que se movem: **[docs/character.md](./docs/character.md)**.
 
 Para fazer texturas com o ArtCraft: **[docs/artcraft.md](./docs/artcraft.md)**.
 

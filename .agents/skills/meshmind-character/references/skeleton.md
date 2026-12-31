@@ -1,5 +1,26 @@
 # Skeleton and weights
 
+## Making it
+
+1. `meshmind:rig_landmarks` draws the joints it guessed inside the body, from the front and from the side. The guess comes from the outline, so it is often wrong at the neck, the hips and the paws.
+2. **Open the picture and correct.** A joint goes in the middle of the limb, where it bends. Elbow slightly back, knee slightly forward. Pass only the points that change, for the left side.
+3. Tail, ears, jaw, fingers, wings, skirt: `chains`, each with its points from base to tip.
+4. `meshmind:rig_create` with the same landmarks and chains. Eyes, teeth, horns and hard props go in `rigid`.
+5. `meshmind:rig_pose_test`, and look.
+
+```json
+{"template": "biped",
+ "landmarks": {"ankle_l": [0.11, 0.06, 0.24]},
+ "chains": [
+   {"name": "Tail", "points": [[0, 0.12, 0.93], [0, 0.4, 0.8], [0, 0.76, 0.95]], "bones": 5, "parent": "Hips"},
+   {"name": "Ear", "points": [[0.08, 0.02, 1.7], [0.12, 0.03, 1.88]], "bones": 2, "parent": "Head", "mirror": true},
+   {"name": "Index", "points": [[0.74, 0, 1.19], [0.82, 0, 1.17]], "bones": 3, "parent": "Hand_L", "mirror": true}]}
+```
+
+`weights` in the answer says how each mesh was done. `distance` means that the usual method refused it, which happens with open or crossed parts: repair the mesh and try again before accepting it.
+
+**A creature that no template fits:** `chains` alone, or UniRig by `meshmind:neural_rig_mesh`. Its bones come with names that mean nothing: list them with `meshmind:rig_rename_bones` and an empty `names`, and rename by position.
+
 ## Bones
 
 Numbers are a [proposal]. Take away what the game does not show.
@@ -33,22 +54,14 @@ Numbers are a [proposal]. Take away what the game does not show.
 ## Weights
 
 - Automatic weights are a start. Against the weights of an artist, the worst point was 8% of the height away on a person and 13% on a fox. Shoulders, hips and the base of the tail need a hand. [measured]
-- **Clothes copy the weights of the body**, from the nearest point, so that both move together. Robust Skin Weights Transfer (MIT) also fills what has no near body. Its defaults are a distance of 5% of the size and an angle of 35 degrees. [source, untested here]
-- Buttons, buckles and tufts take **one weight for the whole piece**, copied from its root, or they stretch. [practice]
+- **Clothes copy the weights of the body**, from the nearest point, so that both move together. `meshmind:rig_transfer_weights` does it, and fills smoothly what has no skin near. The idea of filling, and the limits of 5% of the size and 35 degrees, come from Robust Skin Weights Transfer. [source] The code is ours.
+- Buttons, buckles and tufts take **one weight for the whole piece**, or they stretch: `rigid: true`. [practice]
 - Limit to 4 and normalize after any transfer.
 
 ## Poses to test
 
-Weights cannot be judged at rest. Go through these, and look at each from front, side and back:
+Weights cannot be judged at rest. `meshmind:rig_pose_test` bends the character and gives a sheet: arms up, arms crossed, elbows, squat, long step, twist, fist, and the chains up and to the side. Then:
 
-1. Rest and T-pose
-2. Arms up; arms crossed
-3. Elbow at 90 and at 130 degrees
-4. Squat; long step
-5. Torso turned 45 degrees; head turned 60
-6. Closed hand; open jaw
-7. Tail and ears at their extremes
-
-Look for a joint that loses volume, skin through clothes, and a hem that opens. [proposal] for a first line: warn at 15% of volume lost in a joint at 90 degrees, reject at 30%, and look at any crossing above 1% of the vertices. Adjust after two or three characters.
-
-No tool here does it yet: say "not checked" when nobody posed the character.
+- **Look at each pose**, and render the doubtful ones again with other `angles_deg`. Look for a joint that gets thin, a shoulder that folds in the wrong place, skin through cloth, a hem that opens.
+- **Read the numbers as a pointer.** Torn edges: above 2% of those that move. Volume: a loss above 15%, only for a closed mesh. Cloth under the skin: above 1%. The limits are a [proposal].
+- Add the poses of the game: riding, aiming, sleeping. Write them with `meshmind:clip_create` and see them with `meshmind:clip_preview`.

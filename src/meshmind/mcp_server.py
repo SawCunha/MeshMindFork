@@ -12,6 +12,7 @@ from typing import Any, TextIO
 from meshmind import __version__, gpu
 from meshmind.artcraft import RECIPES, create_texture
 from meshmind.blender_bridge import BlenderBridge
+from meshmind.character_tools import TOOLS as CHARACTER_TOOLS
 from meshmind.geometry_qa import compute_hausdorff_distance, detect_floaters
 from meshmind.gltf_check import inspect_glb
 from meshmind.neural import (
@@ -23,10 +24,12 @@ from meshmind.neural import (
     create_default_registry,
     slice_prop_sheet,
 )
+from meshmind.neural import character as character_models
 from meshmind.neural.pictures import is_turned, open_rgba
 from meshmind.profiles import list_profiles, load_profile
 from meshmind.provenance import (
     CREDIT_LICENSES,
+    NO_RESALE_LICENSES,
     is_commercial_safe,
     normalize_license,
     sha256_file,
@@ -54,6 +57,7 @@ SCENE_EDITS = {
     "scene_import_mesh",
     "bake_pbr_maps",
     "neural_pixel_match",
+    *(name for name, _, _, _, changes in CHARACTER_TOOLS if changes),
 }
 
 ASSETS_SCHEMA = {
@@ -95,6 +99,10 @@ def _tool_spec(
             "required": required or [],
         },
     }
+
+
+def _wait(args: dict[str, Any]) -> float:
+    return min(600.0, max(0.0, float(args.get("wait_seconds", 45))))
 
 
 def _record_path(mesh: Path) -> Path:
@@ -792,6 +800,57 @@ class MeshMindMCPServer:
             ),
             lambda args: inspect_glb(Path(args["path"])).to_dict(),
         )
+        wait = {"type": "number", "default": 45, "description": "How long to wait for another AI model to leave the video card."}
+        self._register(
+            _tool_spec(
+                "neural_character_models",
+                "AI models for skeleton (UniRig) and movement (Kimodo): which are installed, license and memory. Both may be "
+                "used in a game that is sold. rig_create and clip_import do not need them.",
+                {},
+            ),
+            lambda args: {"models": character_models.list_models()},
+        )
+        self._register(
+            _tool_spec(
+                "neural_rig_mesh",
+                "Make a skeleton and weights with UniRig, for a creature that rig_create does not fit. Waits its turn on the "
+                "video card. The bones come without useful names: rename them with rig_rename_bones.",
+                {
+                    "mesh_path": {"type": "string", "description": "GLB, FBX or OBJ, up to about 50,000 triangles."},
+                    "output_path": {"type": "string", "description": "GLB to write."},
+                    "seed": {"type": "integer", "default": 12345, "description": "Another one gives another skeleton."},
+                    "blend_out": {"type": "string", "description": "Also open the result as a scene."},
+                    "wait_seconds": wait,
+                },
+                required=["mesh_path", "output_path"],
+            ),
+            self._handle_neural_rig_mesh,
+        )
+        self._register(
+            _tool_spec(
+                "neural_make_motion",
+                "Make a movement from words with Kimodo, as a BVH of a human skeleton, and pass it to the character when "
+                "blend_in is given. Waits its turn on the video card. One person, no animals.",
+                {
+                    "prompt": {"type": "string", "description": "One sentence in English: 'A person sneaks forward, crouched'."},
+                    "output_path": {"type": "string", "description": "BVH to write."},
+                    "seconds": {"type": "number", "default": 5},
+                    "seed": {"type": "integer", "default": 0},
+                    "model": {"type": "string", "default": "kimodo-soma-rp"},
+                    "blend_in": {"type": "string"},
+                    "blend_out": {"type": "string"},
+                    "armature": {"type": "string"},
+                    "name": {"type": "string", "description": "Name of the clip in the character."},
+                    "loop": {"type": "boolean", "default": False},
+                    "in_place": {"type": "boolean", "default": False},
+                    "wait_seconds": wait,
+                },
+                required=["prompt", "output_path"],
+            ),
+            self._handle_neural_make_motion,
+        )
+        for name, text, fields, required, _ in CHARACTER_TOOLS:
+            self._register(_tool_spec(name, text, fields, required), lambda args, name=name: self._run_worker(name, args))
         self._register(
             _tool_spec(
                 "rig_inspect",
@@ -1025,7 +1084,7 @@ class MeshMindMCPServer:
             # Only a real true: the text "false" is also true for bool().
             accept_restricted_license=args.get("accept_restricted_license") is True,
         )
-        result = self.neural.generate(req, wait_seconds=min(600.0, max(0.0, float(args.get("wait_seconds", 45)))))
+        result = self.neural.generate(req, wait_seconds=_wait(args))
         payload = result.to_dict()
         if result.metadata.get("gpu_busy"):
             payload["state"] = "waiting"
@@ -1092,6 +1151,71 @@ class MeshMindMCPServer:
             steps.insert(0, "scene_import_mesh")
         payload["next_pipeline_steps"] = steps
         return payload
+
+    @staticmethod
+    def _in_line(work: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+        """The answer of a model, or that it is still waiting for the card."""
+        try:
+            return {"ok": True, **work()}
+        except gpu.GpuBusy as exc:
+            return {
+                "ok": False, "state": "waiting", "error": str(exc),
+                "next": "Call again with the same arguments until the card is free. Nothing was started.",
+            }
+
+    def _handle_neural_rig_mesh(self, args: dict[str, Any]) -> dict[str, Any]:
+        mesh = Path(str(args["mesh_path"]))
+        result = self._in_line(lambda: character_models.rig_mesh(
+            mesh, Path(str(args["output_path"])), seed=int(args.get("seed", 12345)), wait_seconds=_wait(args)
+        ))
+        if not result["ok"]:
+            return result
+        made = Path(result["output_path"])
+        sources = [
+            {"kind": "neural", "file": made.name, "backend": "unirig", "license": result["license"], "seed": str(result["seed"]), "sha256": sha256_file(made)},
+            *self._sources_of(mesh),
+        ]
+        _record_path(made).write_text(json.dumps({"sources": sources}, indent=2) + "\n", encoding="utf-8")
+        if args.get("blend_out"):
+            try:
+                scene = self._run_worker("scene_import_mesh", {"path": str(made), "blend_out": str(args["blend_out"]), "sources": sources})
+            except RuntimeError as exc:
+                raise RuntimeError(f"The skeleton was made at {made}, but the import failed: {exc}") from exc
+            result.update(blend_out=str(args["blend_out"]), imported_objects=scene["imported_objects"])
+        result["next_pipeline_steps"] = ["rig_inspect", "rig_rename_bones", "rig_pose_test"]
+        return result
+
+    def _handle_neural_make_motion(self, args: dict[str, Any]) -> dict[str, Any]:
+        if args.get("blend_in") and not args.get("name"):
+            raise ValueError("Pass name: how the clip is called in the character.")
+        result = self._in_line(lambda: character_models.make_motion(
+            str(args["prompt"]), Path(str(args["output_path"])), seconds=float(args.get("seconds", 5)),
+            seed=int(args.get("seed", 0)), model=str(args.get("model", "kimodo-soma-rp")), wait_seconds=_wait(args),
+        ))
+        if not result["ok"] or not args.get("blend_in"):
+            return result
+        made = Path(result["output_path"])
+        source = {"kind": "clip", "file": made.name, "backend": "kimodo", "license": result["license"], "seed": str(result["seed"])}
+        given = {k: args[k] for k in ("blend_in", "blend_out", "armature", "name", "loop", "in_place") if k in args}
+        try:
+            result["clip"] = self._run_worker("clip_import", {**given, "path": str(made), "license_id": result["license"], "sources": [source]})
+        except RuntimeError as exc:
+            raise RuntimeError(f"The movement was made at {made}, but the character did not take it: {exc}") from exc
+        return result
+
+    @staticmethod
+    def _sources_of(mesh: Path) -> list[dict[str, str]]:
+        """What was recorded beside a file when it was exported or generated, if it is still the same file."""
+        digest = sha256_file(mesh) if mesh.is_file() else ""
+        for path in (mesh.with_suffix(mesh.suffix + ".provenance.json"), _record_path(mesh)):
+            try:
+                record = json.loads(path.read_text(encoding="utf-8"))
+                known = [dict(s) for s in record["sources"]]
+                if digest == (record.get("asset_sha256") or known[0].get("sha256")) and (known or record.get("commercial_safe")):
+                    return known
+            except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError):
+                continue
+        return [{"kind": "external", "file": mesh.name}]
 
     def _handle_neural_pixel_match(self, args: dict[str, Any]) -> dict[str, Any]:
         picture = Path(str(args["reference_image"]))
@@ -1204,7 +1328,7 @@ class MeshMindMCPServer:
             said = {str(k): str(v) for k, v in dict(args.get("source_licenses") or {}).items()}
             for source in sources:
                 # Completes what nobody had said. A known license, or the one of a generator, stays.
-                if source.get("kind") in {"texture", "image"} and source.get("license", "unknown") == "unknown":
+                if source.get("kind") in {"texture", "image", "clip"} and source.get("license", "unknown") == "unknown":
                     source["license"] = said.get(str(source.get("file")), "unknown")
             external = [s for s in sources if s.get("kind") == "external"]
             neural_sources = [s for s in sources if s.get("kind") == "neural"]
@@ -1212,7 +1336,7 @@ class MeshMindMCPServer:
             # restricted texture, picture or backend cannot be cleared by passing license_id here.
             unclear = [
                 s for s in sources
-                if s.get("kind") in {"texture", "image", "neural"}
+                if s.get("kind") in {"texture", "image", "clip", "neural"}
                 and (s.get("commercial_safe") == "false" or not is_commercial_safe(s.get("license", "unknown")))
             ]
             restricted = [s for s in unclear if s.get("kind") == "neural"]
@@ -1233,6 +1357,10 @@ class MeshMindMCPServer:
                 f"Name the author of '{s.get('file', '?')}' ({s['license']}): {s.get('url', 'the page it came from')}."
                 for s in sources
                 if normalize_license(s.get("license", "")) in CREDIT_LICENSES
+            ] + [
+                f"'{s.get('file', '?')}' ({s['license']}) may be used inside the game, sold or not, but its file may not be passed on alone."
+                for s in sources
+                if normalize_license(s.get("license", "")) in NO_RESALE_LICENSES
             ]
             default_backend = (
                 f"neural_{neural_sources[0].get('backend', 'unknown')}"

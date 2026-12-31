@@ -195,6 +195,26 @@ def low_memory(needed_gb: int | None) -> str | None:
     )
 
 
+def free_ram_gb() -> float | None:
+    """Memory of the computer that is free. None where it cannot be read."""
+    if os.name == "nt":
+        import ctypes
+
+        class Status(ctypes.Structure):
+            _fields_ = [("size", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [
+                (name, ctypes.c_ulonglong) for name in ("total", "free", "page", "page_free", "virtual", "virtual_free", "more")
+            ]
+
+        answer = Status(size=ctypes.sizeof(Status))
+        done = ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(answer))
+        return round(answer.free / 1024**3, 1) if done else None
+    try:
+        match = re.search(r"MemAvailable:\s+(\d+) kB", Path("/proc/meminfo").read_text())
+    except OSError:
+        return None
+    return round(int(match[1]) / 1024**2, 1) if match else None
+
+
 def status() -> dict[str, Any]:
     path = lock_path()
     handle = _take(path)
@@ -208,6 +228,7 @@ def status() -> dict[str, Any]:
         if handle is None else None,
         "other_models": others,
         "cards": cards(),
+        "free_ram_gb": free_ram_gb(),
     }
 
 

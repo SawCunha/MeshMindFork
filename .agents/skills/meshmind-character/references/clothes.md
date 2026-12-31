@@ -1,24 +1,30 @@
 # Clothes that can be swapped
 
-The method was put together from documentation and practice. [untested] here from start to end: try it on one shirt first.
-
 ## One piece
 
-1. Duplicate the region of the body the piece covers.
-2. Push it outward: a little for a shirt, more for a coat. Loosen where cloth falls: armpit, waist, back of the knee.
-3. Give it thickness only where the edge is seen: collar, cuff, hem.
-4. Open the hole of the tail at the same loop as its base, and those of ears or horns in hats.
-5. Model what changes the outline: collar, pockets, belt, big folds. Seams and small wrinkles go in the normal map: `fabric.md`.
-6. Copy the weights from the body, limit to 4, normalize.
-7. List the regions of skin and of fur it hides.
+1. `meshmind:garment_from_body` with the bones it covers and the `cuts` where hems and cuffs end. It pushes the skin outward, smooths it, and gives an edge and weights.
 
-Because it comes from the body, it fits every character made from the same base body.
+   | Piece | `bones` | `offset_m` |
+   | :-- | :-- | :-- |
+   | T-shirt | Spine, Chest, Shoulder, UpperArm, with a cut in x | 0.008 |
+   | Trousers | Hips, UpperLeg, LowerLeg, with a cut in z above the ankle | 0.01 |
+   | Glove | Hand, and the fingers | 0.004 |
+   | Coat over a shirt | As the shirt, plus Hips and LowerArm | 0.025, `loosen` 10, `layer` 2 |
+
+   [proposal] for a character of 1.8 m.
+2. `meshmind:rig_pose_test` with `body`. Skin through the cloth? A larger `offset_m`, or more of the skin hidden.
+3. A hole for the tail comes from leaving `Tail` out of `bones`. Look at its edge.
+4. What changes the outline is modeled after, by a person: collar, pockets, belt, big folds, a skirt. Seams and small wrinkles go in the normal map: `fabric.md`.
+5. A piece made elsewhere, already in place over the body: `meshmind:rig_transfer_weights`, with `rigid: true` for buttons and buckles.
+6. Its own UV and texture, as any mesh.
+
+Because it comes from the body, it is as detailed as the body: a body of 9,000 triangles gave a T-shirt of 2,000. [measured]
 
 ## Swapping
 
 - **Every piece uses the same skeleton**, same names and same rest pose. Exporting a piece with a cut skeleton is the most common reason it does not follow the body.
 - **Layers:** skin, shirt, coat. A piece is made to go over the layer below it. Do not promise that any coat fits over any shirt: list the pairs that were looked at.
-- **Hide, do not shrink:** what is covered is turned off, with a strip left under the hem.
+- **Hide, do not shrink:** what is covered is turned off, with a strip left under the hem. `meshmind:body_hide_covered` makes `<body>_Hidden`: the game shows it when the outfit comes off. LODs keep the border closed.
 - **Record** beside each file, for the programmer:
 
 ```json

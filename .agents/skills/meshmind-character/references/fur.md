@@ -15,17 +15,20 @@
 - Shells multiply: 10,000 triangles with 16 layers are 160,000.
 - Strands of hair cost about 2 ms per frame in Indiana Jones and the Great Circle, and its dogs stayed on cards. [source]
 
-## Making tufts or cards
+## Making tufts
 
-[untested] here from start to end.
+`meshmind:fur_tufts`, one call for each area, because length and density change: tail, cheeks, chest, elbows.
 
-1. **Paint the guides** on the body: where there is fur, length, direction, and what clothes cover.
-2. **Generate hair curves** in Blender with its curve tools, and comb them in clumps. Animals have a direction for each area: back from the nose, down the arms, to the tip of the tail.
-3. **Turn into pieces:** tufts from groups of curves; cards from strips on an atlas of 6 to 10 different locks.
-4. **Bake** color, normal, roughness and, for cards, alpha, with the root darker than the tip.
-5. **Weights:** each piece copies the weight of its root, whole, so that it does not stretch.
-6. **Remove what clothes hide**, using the same regions as the skin.
-7. **LODs:** all, then half, then only the large tufts, then only the painted fur. Paint the color of the tufts on the body too, so that nothing changes color when they disappear.
+1. After the texture of the body is final: each tuft takes the color of the skin under its root.
+2. `length_m` and `spacing_m` from the size of the animal. A start for 1.8 m: 0.07 and 0.022 on the tail, 0.03 and 0.015 on the cheeks. [proposal]
+3. `direction` when the fur does not follow the bone: down on the chest, back on the cheeks.
+4. `avoid` with the clothes that cover the area.
+5. `lods: [1, 0.5, 0.25]`: fewer and larger tufts. For the last level of the character, leave the fur out: the texture has the color.
+6. Render it. Tufts that look like scales need more length or less `lift_deg`.
+
+Nine triangles each: 340 tufts on a tail were 3,060. [measured] Agree on `tris_max` with the user.
+
+**Cards** with transparency have no tool here. The way, for a person: hair curves of Blender, combed; strips on an atlas of 6 to 10 locks; bake of color, normal and alpha with the root darker; weights of the root for the whole piece. [untested]
 
 ## Painting fur
 

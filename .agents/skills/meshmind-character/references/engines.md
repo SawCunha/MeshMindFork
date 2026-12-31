@@ -19,4 +19,6 @@ Make the character the same way for all of them, and change only the export and 
 - **Another engine** (Godot, Bevy, one of the studio): not researched. Ask which format, how many bones per vertex, and how it does retargeting and LODs. Deliver a GLB, and make one test import of a simple piece before producing everything.
 - **Phone or VR:** ask for the limits of the platform before the budget. They are stricter than anything here, and change over time.
 
+- **LODs of a character:** deliver FBX for Unity and Unreal, which takes every level. The GLB takes LOD0, or all with `lods: "all"`.
+
 Nothing in this page was opened in an engine by MeshMind. Say so in the delivery.

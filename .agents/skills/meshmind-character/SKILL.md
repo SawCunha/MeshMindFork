@@ -11,17 +11,21 @@ It serves any animal or creature, any style and any engine. Those are answers of
 
 ## What the tools do, and what they do not
 
-| Step | Today |
+| Step | With what |
 | :-- | :-- |
-| Repair, reduce, UV, bake, LODs and export of a mesh that already has a skeleton | MeshMind does it. LODs keep the bones, at most 4 per vertex |
-| Rigid parts with their own pivot: door, drawer, wheel | MeshMind does it, one object per part |
-| Fabric, leather and skin materials | `meshmind:material_from_textures`, and `meshmind:texture_create` for a plain weave |
-| Check of skeleton, weights and clips in a GLB | `meshmind:rig_inspect`, also inside `meshmind:asset_validate` |
-| Modeling an organic body | A neural backend for a draft, or a person. Sculta is not meant for it |
-| Creating the skeleton, painting weights, making clips | **No tool yet.** A person in Blender, or a program from `references/animation-models.md`. None of the generators of MeshMind makes a skeleton |
-| Clothes from the body, fur tufts and cards | **No tool yet.** The method is in the references and was not tested here |
+| Body | A neural backend for a draft, the user's own mesh, or a person modeling. Sculta is not meant for it |
+| Skeleton and weights | `meshmind:rig_landmarks`, then `meshmind:rig_create`. For a creature they do not fit, `meshmind:neural_rig_mesh` |
+| Look at it bending | `meshmind:rig_pose_test` |
+| Clothes | `meshmind:garment_from_body`, `meshmind:rig_transfer_weights`, `meshmind:body_hide_covered` |
+| Fur | `meshmind:fur_tufts` for the outline; the texture for the rest |
+| Clips | `meshmind:clip_import`, `meshmind:clip_create`, `meshmind:neural_make_motion`, seen with `meshmind:clip_preview` |
+| Doors, wheels, drawers | `meshmind:part_set_joint` |
+| UV, bake, LODs, export | The tools of `meshmind-finish` |
+| Check of the file | `meshmind:rig_inspect`, also inside `meshmind:asset_validate` |
 
-Say this before starting, not at the delivery. The user may only want the plan, and that is a complete result.
+**No tool yet:** faces with expressions (blend shapes), collars, pockets and folds of clothes, fur cards with transparency, long hair, cloth simulation. Those are for a person in Blender. Say it before starting, not at the delivery.
+
+These tools were tested on simple test characters and on two sample models, not on a finished game character, and not in an engine. Expect a round or two of corrections at the shoulders, the hips and the base of the tail.
 
 ## Steps
 
@@ -42,22 +46,41 @@ Say this before starting, not at the delivery. The user may only want the plan, 
 | What changes between engines | `references/engines.md` |
 
    The body and the skeleton come first because clothes and fur copy their shape and weights. A change in the body later means redoing both.
-4. **Show each part** to the user before the next one, as in any asset.
+4. **Work in this order,** showing the picture of each step to the user before the next:
+
+   1. Body with its final shape, transforms applied, front to -Y, feet at the origin. One mesh, plus eyes, teeth and the like apart.
+   2. UV, textures and bake of the body. Fur takes its color from them.
+   3. `rig_landmarks`: open the picture, correct the points, repeat. Then `rig_create`.
+   4. `rig_pose_test`. Bad joint? Move the landmark a little, or correct the weights in Blender. Do not go on with a bad shoulder: clothes copy it.
+   5. Clothes, one at a time, from the inner layer to the outer, and `rig_pose_test` with `body`.
+   6. Fur, with `avoid` naming the clothes that always cover it.
+   7. Clips, and `clip_preview` of each.
+   8. `body_hide_covered` for the outfit, in a copy of the file, since it cuts the body.
+   9. UV and bake of the clothes, LODs of each mesh, export.
 5. **Check the file.** `meshmind:rig_inspect` on the exported GLB, with `humanoid: true` when human clips will be used and `looping_clips` with the names from the sheet. Then `meshmind:asset_validate` with `glb_path`, and with `tris_max` and `part_limits` copied from the sheet.
 6. **Fix the cause.** Never raise a limit to make the gate pass. If the part does need more, that is a question for the user, and the answer goes in the sheet first.
-7. **Deliver** with what was not checked. The file does not show how the body bends or whether clothes cross the skin: that takes the poses of `references/skeleton.md` and somebody looking.
+7. **Deliver** with what was not checked. Say which poses and clips were looked at. The file alone does not show how the body bends.
 
 FBX is not read by the check. For an FBX delivery, export a GLB of the same scene to a work folder and check that one.
 
 ## AI models: one at a time
 
-A skeleton, a clip and a mesh may each come from a different model. They run **one after the other**: look whether one is open, wait for it to end, load yours, save its result, let it close. Two together do not fit in 8 GB of video memory, and can freeze the computer. It makes no difference who opened the first: you, a subagent, another conversation or the user.
+**AI is optional here:** `rig_create`, clothes, fur and `clip_import` do not use it. When it is used, a skeleton, a clip and a mesh may each come from a different model. They run **one after the other**: look whether one is open, wait for it to end, load yours, save its result, let it close. Two together do not fit in 8 GB of video memory, and can freeze the computer. It makes no difference who opened the first: you, a subagent, another conversation or the user.
 
 - `meshmind:neural_generate_asset` waits its turn. `state: waiting` means that nothing was started: call again with the same arguments.
-- Kimodo, UniRig and others have no tool here. Look at `meshmind:gpu_status`, and put its `run_prefix` before their command: it waits for the card and then starts. Run it in the background.
+- The same goes for `meshmind:neural_rig_mesh` (UniRig) and `meshmind:neural_make_motion` (Kimodo). `meshmind:neural_character_models` says if they are installed.
+- Another model, with no tool here? Look at `meshmind:gpu_status`, and put its `run_prefix` before the command: it waits for the card and then starts. Run it in the background.
 - Close servers and demo pages when done: a model that is open and idle still holds the memory.
 - A program of the user has the card and is idle? Ask the user to close it. Never do it yourself.
 - Subagents may prepare different parts at the same time, but only one of them may be using a model.
+
+## Only what may be sold
+
+Everything that goes into the asset has to allow **personal and commercial use**: models, clips, textures, meshes and programs. `references/sources.md` and `references/animation-models.md` say which do.
+
+- Ask where each file of the user came from, and pass it in `license_id`. Without it the asset is recorded as not cleared.
+- Refused for the license? Offer another way. Never accept a restricted license to get past it.
+- From Fab with the Standard license, or from Mixamo: fine inside the game, and never delivered as a loose file or put in a public repository. Marked "NoAI" on Fab: its terms forbid giving it to generative AI programs, so do not open it here.
 
 ## How sure each statement is
 

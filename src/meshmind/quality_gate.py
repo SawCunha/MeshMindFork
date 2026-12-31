@@ -83,6 +83,8 @@ def _validate_uv_bounds(obj: dict[str, Any], profile: Profile) -> list[Validatio
     low, high = obj.get("uv_min"), obj.get("uv_max")
     if low is None or high is None:
         return []
+    if obj.get("open_surface") == "fur":
+        return []  # each tuft takes one color of the skin, and may repeat it
     if obj.get("uv_area", 1.0) <= 1e-9:
         return [
             ValidationIssue(
@@ -232,7 +234,8 @@ def validate_scene_report(
 
         lod_match = LOD_SUFFIX_RE.search(name)
         lod = int(lod_match.group(1)) if lod_match else 0
-        lod_tris[lod] = lod_tris.get(lod, 0) + int(obj.get("triangles", 0))
+        if not obj.get("hidden_by_clothes"):  # the skin under the outfit is off in the game
+            lod_tris[lod] = lod_tris.get(lod, 0) + int(obj.get("triangles", 0))
         for mat_name in obj.get("materials", []):
             if str(mat_name) not in unique_materials:
                 unique_materials.add(str(mat_name))

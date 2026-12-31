@@ -28,6 +28,9 @@ from subject_mask import bounds, subject_mask  # type: ignore[import-not-found] 
 LOD_SUFFIX_RE = re.compile(r"_LOD(\d+)$")
 COLLISION_PREFIXES = ("UCX_", "UBX_", "USP_", "UCP_")
 SOURCES_PROP = "meshmind_sources"
+HIDDEN_PROP = "meshmind_hidden"  # skin under the clothes, that the game turns off
+# Clothes, tufts and pieces of a split body: open on purpose. "border": the edge meets another piece.
+OPEN_PROP = "meshmind_open_surface"
 SOURCE_UV = "UVMap_Source"
 # Coordinates in meters for tiling textures. Only the bake reads them.
 TILE_UV = "UVMap_Tile"
@@ -263,7 +266,8 @@ def op_scene_inspect(params: dict[str, Any]) -> dict[str, Any]:
                 bm.from_mesh(mesh)
                 ngons = sum(1 for f in bm.faces if len(f.verts) > 4)
                 tris = sum(len(f.verts) - 2 for f in bm.faces if len(f.verts) >= 3)
-                non_manifold = sum(1 for e in bm.edges if not e.is_manifold)
+                open_surface = OPEN_PROP in obj
+                non_manifold = sum(1 for e in bm.edges if (len(e.link_faces) > 2 if open_surface else not e.is_manifold))
                 zero_area = sum(1 for f in bm.faces if f.calc_area() <= 1e-8)
                 bm.transform(obj.matrix_world)
                 world_area = sum(f.calc_area() for f in bm.faces)
@@ -283,6 +287,8 @@ def op_scene_inspect(params: dict[str, Any]) -> dict[str, Any]:
                     "bbox_max": [round(float(v), 5) for v in bmax],
                     "geometry_hash": _mesh_geometry_hash(obj),
                     "lod": _lod_level(obj.name),
+                    "hidden_by_clothes": HIDDEN_PROP in obj,
+                    "open_surface": str(obj.get(OPEN_PROP, "")),
                     "sources": _get_sources(obj),
                     "material_images": {
                         m.name: _material_images(m) for m in mesh.materials if m is not None
@@ -891,6 +897,21 @@ def op_mesh_retopo(params: dict[str, Any]) -> dict[str, Any]:
     return {"object_name": obj.name, "strategy": strategy, "final_tris": final_tris}
 
 
+def _keep_border(obj: Any, mod: Any) -> str:
+    """The edge where two pieces of a body meet stays the same in every level, or the skin would open."""
+    bm = bmesh.new()
+    try:
+        bm.from_mesh(obj.data)
+        border = sorted({v.index for e in bm.edges if e.is_boundary for v in e.verts})
+    finally:
+        bm.free()
+    group = obj.vertex_groups.new(name="MeshMind_Border")
+    if border:
+        group.add(border, 1.0, "REPLACE")
+    mod.vertex_group, mod.invert_vertex_group, mod.vertex_group_factor = group.name, True, 1000.0
+    return group.name
+
+
 def op_mesh_generate_lods(params: dict[str, Any]) -> dict[str, Any]:
     """Create `<name>_LOD0..n`. Run it after UV and bake: the copies keep both."""
     _load_or_reset_blend(params.get("blend_in"))
@@ -922,8 +943,11 @@ def op_mesh_generate_lods(params: dict[str, Any]) -> dict[str, Any]:
                 collection.objects.link(level)
             mod = level.modifiers.new(name=f"LOD{idx}_Decimate", type="DECIMATE")
             mod.ratio = max(0.05, min(1.0, ratio))
+            keep = _keep_border(level, mod) if obj.get(OPEN_PROP) == "border" else None
             _ensure_single_selection(level)
             bpy.ops.object.modifier_apply(modifier=mod.name)
+            if keep is not None:
+                level.vertex_groups.remove(level.vertex_groups[keep])
             if level.vertex_groups and level.find_armature():
                 # Vertices that were merged add up their bones, and engines keep 4.
                 bpy.ops.object.vertex_group_limit_total(group_select_mode="BONE_DEFORM", limit=4)
@@ -1699,8 +1723,8 @@ def _scene_bounds(meshes: list[Any]) -> tuple[Vector, float]:
     return center, radius
 
 
-def _contact_sheet(paths: list[str], output_path: Path) -> str | None:
-    """Put the views side by side, two per row: one picture to show the user."""
+def _contact_sheet(paths: list[str], output_path: Path, columns: int | None = None) -> str | None:
+    """Put the views side by side, two per row, or three when there are many: one picture to show the user."""
     if len(paths) < 2:
         return None
     tiles = []
@@ -1711,9 +1735,10 @@ def _contact_sheet(paths: list[str], output_path: Path) -> str | None:
         img.pixels.foreach_get(pixels)
         tiles.append(pixels.reshape(height, width, 4))
         bpy.data.images.remove(img)
-    if len(tiles) % 2:
+    columns = min(columns or (2 if len(tiles) <= 4 else 3), len(tiles))
+    while len(tiles) % columns:
         tiles.append(np.ones_like(tiles[0]))
-    rows = [np.concatenate(tiles[i : i + 2], axis=1) for i in range(0, len(tiles), 2)]
+    rows = [np.concatenate(tiles[i : i + columns], axis=1) for i in range(0, len(tiles), columns)]
     sheet = np.concatenate(rows[::-1], axis=0)  # Blender stores the bottom row first
     out = bpy.data.images.new("MeshMind_Sheet", width=sheet.shape[1], height=sheet.shape[0])
     out.pixels.foreach_set(sheet.ravel())
@@ -1726,10 +1751,16 @@ def _contact_sheet(paths: list[str], output_path: Path) -> str | None:
 
 def op_render_preview_views(params: dict[str, Any]) -> dict[str, Any]:
     _load_or_reset_blend(params.get("blend_in"))
+    return _render_views(params)
+
+
+def _render_views(params: dict[str, Any]) -> dict[str, Any]:
+    """Render the open scene, as it is posed now."""
     out_dir = Path(params["output_dir"])
     out_dir.mkdir(parents=True, exist_ok=True)
     angles = [int(a) for a in params.get("angles_deg", [45, 135, 225, 315])]
     mode = str(params.get("mode", "lit")).lower()
+    label = str(params.get("name") or f"preview_{mode}")
     res_x, res_y = params.get("resolution", [512, 512])
     scene = bpy.context.scene
     scene.render.engine = "CYCLES"
@@ -1746,12 +1777,19 @@ def op_render_preview_views(params: dict[str, Any]) -> dict[str, Any]:
     chosen = {o.name for o in _get_asset_meshes(params.get("object_names"))}
     meshes = []
     for obj in _get_mesh_objects():
-        obj.hide_render = obj.name not in chosen or _lod_level(obj.name) != lod or _is_helper(obj.name)
+        covered = HIDDEN_PROP in obj and obj.name not in (params.get("object_names") or [])
+        obj.hide_render = covered or obj.name not in chosen or _lod_level(obj.name) != lod or _is_helper(obj.name)
         if not obj.hide_render:
             meshes.append(obj)
     if not meshes:
         raise ValueError(f"The scene has no mesh to render at LOD{lod}.")
     target, radius = _scene_bounds(meshes)
+    if params.get("evaluated"):
+        # Follow the pose, at a distance that does not change from one frame to the next.
+        bpy.context.view_layer.update()
+        graph = bpy.context.evaluated_depsgraph_get()
+        target, _ = _scene_bounds([o.evaluated_get(graph) for o in meshes])
+        radius *= float(params.get("wide", 1.1))
     # The lens covers the longer side: on a wide picture, step back until the object fits in the height.
     shape = max(int(res_x), int(res_y)) / max(1, min(int(res_x), int(res_y)))
     distance = float(params.get("distance", radius * 2.7 * shape))
@@ -1796,7 +1834,7 @@ def op_render_preview_views(params: dict[str, Any]) -> dict[str, Any]:
         for angle in angles:
             rad = math.radians(angle)
             cam_obj.location = target + Vector(
-                (math.cos(rad) * distance, math.sin(rad) * distance, distance * 0.55)
+                (math.cos(rad) * distance, math.sin(rad) * distance, distance * float(params.get("elevation", 0.55)))
             )
             direction = target - cam_obj.location
             cam_obj.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
@@ -1804,7 +1842,7 @@ def op_render_preview_views(params: dict[str, Any]) -> dict[str, Any]:
                 around = Vector((math.cos(rad + turn), math.sin(rad + turn), height)) * radius * 2.6
                 light_obj.location = target + around
                 light_obj.rotation_euler = (-around).to_track_quat("-Z", "Y").to_euler()
-            out_path = out_dir / f"preview_{mode}_{angle:03d}.png"
+            out_path = out_dir / f"{label}_{angle:03d}.png"
             scene.render.filepath = str(out_path)
             bpy.ops.render.render(write_still=True)
             rendered.append(str(out_path))
@@ -1812,8 +1850,25 @@ def op_render_preview_views(params: dict[str, Any]) -> dict[str, Any]:
         if override_mat is not None:
             bpy.context.view_layer.material_override = None
             bpy.data.materials.remove(override_mat)
-    sheet = _contact_sheet(rendered, out_dir / f"preview_{mode}_sheet.png")
+        bpy.data.objects.remove(cam_obj)
+        bpy.data.cameras.remove(cam_data)
+        for light_obj, _, _ in studio:
+            bpy.data.lights.remove(light_obj.data)
+    sheet = _contact_sheet(rendered, out_dir / f"{label}_sheet.png") if params.get("sheet", True) else None
     return {"images": rendered, "contact_sheet": sheet, "angles_deg": angles, "mode": mode}
+
+
+def _play_part_clips(objects: list[Any]) -> None:
+    """The exporters write the clip of a rigid part only when a track plays it. The file is not saved after this."""
+    for obj in objects:
+        for action in bpy.data.actions:
+            slot = next((s for s in action.slots if s.target_id_type == "OBJECT" and s.name_display == obj.name), None)
+            if slot is None or obj.type == "ARMATURE" or (obj.animation_data and obj.animation_data.action is action):
+                continue
+            track = (obj.animation_data or obj.animation_data_create()).nla_tracks.new()
+            track.name = action.name
+            strip = track.strips.new(action.name, int(action.frame_range[0]), action)
+            strip.action_slot, strip.extrapolation = slot, "NOTHING"
 
 
 def op_asset_export(params: dict[str, Any]) -> dict[str, Any]:
@@ -1864,6 +1919,7 @@ def op_asset_export(params: dict[str, Any]) -> dict[str, Any]:
         apply_modifiers = False
         warnings.append("Modifiers were not applied, because that would drop the shape keys.")
 
+    _play_part_clips([bpy.data.objects[n] for n in wanted])
     out_path.parent.mkdir(parents=True, exist_ok=True)
     if fmt == "glb":
         bpy.ops.export_scene.gltf(

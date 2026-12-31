@@ -25,15 +25,15 @@ For several characters, model **one body of your own** with good loops, and make
 | Legs | Skeleton | Clips |
 | :-- | :-- | :-- |
 | Whole foot (plantigrade): people, bears, many cartoon animals | Human | Human clips work |
-| On the toes (digitigrade): standing dogs, cats, birds | One more joint in the leg | Human clips need correction by IK. The Humanoid of Unity has no place for the extra joint |
-| Four legs | Its own | Clips of a similar animal |
-| Wings, more arms, no legs | Its own, with the extra limbs outside the human part | Human clips for the human part, own clips for the rest |
+| On the toes (digitigrade): standing dogs, cats, birds | The same bones as a person, with the heel raised: the ankle landmark goes on the heel, well above the ground | Human clips work with the knees bent all the time. Look at the feet |
+| Four legs | `template: "quadruped"` | Clips of a similar animal, or written by hand |
+| Wings, more arms, no legs | `bird`, `biped` or `chains`, with the extra limbs as chains | Human clips for the human part, own clips for the rest |
 
-Digitigrade and four legs are separate base bodies, not a deformation of the human one.
+Digitigrade and four legs are separate base bodies: the loops of the human leg are in other places.
 
 ## Regions
 
-Cut the body so that clothes can hide what is under them: head, torso, arms, hands, legs, feet, tail.
+Clothes hide what is under them, or the skin shows through when it bends. `meshmind:body_hide_covered` finds what an outfit covers and cuts it apart, with a strip under the hems and the same shading and weights on both sides. For free combinations in the game, a person cuts the body once in fixed regions: head, torso, arms, hands, legs, feet, tail.
 
 - Cut at a fixed loop, always the same one. Both sides of a border need the **same position, normal and weights**, or a line shows when it bends.
 - Keep a strip of skin under each hem, so that no hole appears when the arm rises.

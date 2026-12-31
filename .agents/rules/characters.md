@@ -11,6 +11,8 @@ globs: "**/SK_*"
 - At most 4 bones per vertex, weights adding up to 1, one root, scale 1, and every left bone with its right one: `rig_inspect` checks it in the GLB.
 - Clothes, body and clips share the same skeleton and the same rest pose.
 - A rigid part that moves is a separate object with the pivot where it turns, not a bone.
-- Creating skeletons, weights, clothes, fur and clips has no tool here yet. Say so before starting.
+- Order: body, texture, skeleton, poses, clothes, fur, clips, hidden skin, LODs. Each copies the one before, so a bad shoulder is corrected before dressing.
+- After `rig_create`, always `rig_pose_test`, and open the sheet. After `clip_import`, always `clip_preview`.
+- Only what allows personal and commercial use goes in: clips, meshes, textures and models. Pass `license_id`.
 - One AI model on the video card at a time: look at `gpu_status`, wait for the one that is open to end, and use `run_prefix` for those without a MeshMind tool.
 - Numbers do not show how a body bends. Without somebody looking at the poses, write "not checked".

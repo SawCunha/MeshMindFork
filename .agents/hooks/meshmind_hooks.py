@@ -190,7 +190,15 @@ def track(event: dict) -> dict | None:
             "the page of model_viewer, and wait for "
             "approval of the shape before UV and bake, unless they asked to go straight to the end."
         )
-    elif tool == "neural_generate_asset" and result.get("state") == "waiting":
+    elif tool == "rig_create" and result.get("armature"):
+        note = "Skeleton made. Now run rig_pose_test and open the sheet: a joint in the wrong place only shows when it bends."
+    elif tool == "garment_from_body" and result.get("piece"):
+        note = "Garment made. Run rig_pose_test with body to see if the skin comes through it when it bends."
+    elif tool == "clip_import" and result.get("clip"):
+        note = "Clip passed to the character. Look at it with clip_preview, and check that mapped_bones is right."
+    elif tool in ("rig_landmarks", "rig_pose_test", "clip_preview") and result.get("images"):
+        note = f"Open {result.get('contact_sheet') or result['images'][0]} and look at it before going on."
+    elif tool.startswith("neural_") and result.get("state") == "waiting":
         note = (
             "Another AI model has the video card. Do work that needs no model, and call again with the same arguments. "
             "Do not start this or any other model by another way."

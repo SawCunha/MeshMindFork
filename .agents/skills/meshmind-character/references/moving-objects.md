@@ -4,6 +4,8 @@
 
 **A rigid part does not need a bone.** Make it a separate object with the pivot where it turns, and the engine moves it. Bones are for a mesh that bends.
 
+`meshmind:part_set_joint` puts the pivot, the parent and the limits, and writes the clip when `clip` is given. Parts with the same clip name move together. `pivot` takes the sides of the part: `"max_y min_z"` is the back lower edge, the hinge of a chest lid.
+
 | Object | How | Pivot | Movement |
 | :-- | :-- | :-- | :-- |
 | Door, lid, visor | Separate part | On the line of the hinge | Turns on one axis, with minimum and maximum |
@@ -17,20 +19,18 @@
 
 ## Naming and record
 
-`SM_Chest_Lid`, `SM_Car_Wheel_FL`. Beside the file, for the programmer:
+`SM_Chest_Lid`, `SM_Car_Wheel_FL`. The answer of the tool has `all_joints`: save it as `<asset>.joints.json` in `delivery/`, for the programmer.
 
 ```json
-{
-  "SM_Chest_Lid": {"type": "hinge", "axis": "X", "min_deg": 0, "max_deg": 100, "parent": "SM_Chest"},
-  "SM_Desk_Drawer": {"type": "slide", "axis": "Y", "min_m": 0, "max_m": 0.38, "parent": "SM_Desk"}
-}
+{"part": "SM_Chest_Lid", "type": "hinge", "axis": "X", "axes": "Blender: Z up, front -Y",
+ "min_deg": 0, "max_deg": 100, "parent": "SM_Chest", "pivot": [0, 0.3, 0.5]}
 ```
 
-Say in which program the axis was read: Blender has Z up; Unity and glTF have Y up.
+Unity and glTF have Y up: the X axis stays, Y and Z change places. Run it after `asset_normalize_transforms`, which would move the pivot. A rope, a chain or a tentacle: `meshmind:rig_create` with `template: "chains"`.
 
 ## Check
 
-- Move each part to its two ends. Nothing crosses, and what becomes visible (inside of a drawer, edge of a door) has faces and texture.
+- See it with `meshmind:clip_preview`, at its two ends. Nothing crosses, and what becomes visible (inside of a drawer, edge of a door) has faces and texture.
 - The gap is real: 2 to 3 mm around a door or lid.
 - Do not join the parts with `meshmind:mesh_join`.
 - If clips are in the file, `meshmind:rig_inspect` lists the parts they move in `moving_parts`. A part missing there does not move.

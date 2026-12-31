@@ -11,6 +11,9 @@ import struct
 from pathlib import Path
 from typing import Any
 
+from meshmind.blender_worker.bone_roles import REQUIRED
+from meshmind.blender_worker.bone_roles import roles as _roles
+from meshmind.blender_worker.bone_roles import side as _side
 from meshmind.gltf_check import read_glb_json
 from meshmind.schemas import ValidationIssue
 
@@ -20,45 +23,6 @@ MAX_INFLUENCES = 4
 LOOP_NAME = re.compile(r"idle|walk|run|jog|sprint|swim|crawl|loop|cycle", re.IGNORECASE)
 LOOP_GAP_DEGREES = 2.0
 LOOP_GAP_M = 0.01
-SIDES = {"l": "left", "left": "left", "r": "right", "right": "right"}
-FINGERS = re.compile(r"thumb|index|middle|ring|pinky|little|finger|toe")
-# The 15 bones of a Unity Humanoid, by what their names usually hold. The first match wins.
-ROLES = (
-    ("lower_arm", re.compile(r"forearm|lowerarm|elbow")),
-    ("upper_arm", re.compile(r"upperarm|^arm")),
-    ("hand", re.compile(r"hand|wrist")),
-    ("upper_leg", re.compile(r"upleg|upperleg|thigh")),
-    ("lower_leg", re.compile(r"lowerleg|shin|calf|knee|^leg")),
-    ("foot", re.compile(r"foot|ankle")),
-    ("hips", re.compile(r"hip|pelvis")),
-    ("head", re.compile(r"^head$")),
-    ("spine", re.compile(r"spine|chest|torso")),
-)
-PAIRED = ("upper_arm", "lower_arm", "hand", "upper_leg", "lower_leg", "foot")
-REQUIRED = {"hips", "spine", "head"} | {f"{side}_{role}" for side in ("left", "right") for role in PAIRED}
-
-
-def _words(name: str) -> list[str]:
-    name = name.rsplit(":", 1)[-1]  # mixamorig:LeftArm
-    name = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", name)
-    return [w for w in re.split(r"[^a-z]+", name.lower()) if w and w not in {"b", "def", "bip", "bone", "joint", "jnt"}]
-
-
-def _side(name: str) -> tuple[str | None, str]:
-    """(side, the name without it)."""
-    words = _words(name)
-    side = next((SIDES[w] for w in words if w in SIDES), None)
-    return side, "".join(w for w in words if w not in SIDES)
-
-
-def _role(name: str) -> str | None:
-    side, rest = _side(name)
-    if FINGERS.search(rest):
-        return None
-    role = next((r for r, pattern in ROLES if pattern.search(rest)), None)
-    if role in PAIRED:
-        return f"{side}_{role}" if side else None
-    return role
 
 
 class _Glb:
@@ -224,7 +188,7 @@ def inspect_rig(path: Path, *, humanoid: bool = False, looping_clips: list[str] 
         issues.append(_issue("RIG_JOINT_SCALE", "warning", f"Bones with a scale other than 1: {_names(scaled)}. Apply the scale before binding."))
     missing = []
     if humanoid:
-        missing = sorted(REQUIRED - {_role(n) for n in names})
+        missing = sorted(REQUIRED - set(_roles({label[j]: label[parent[j]] if parent.get(j) in joints else None for j in joints}).values()))
         if missing:
             issues.append(_issue("RIG_HUMANOID", "warning", f"Humanoid bones not recognized by name: {_names(missing, 15)}. Rename them, or map them by hand in Unity."))
 

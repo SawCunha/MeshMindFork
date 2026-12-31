@@ -1,6 +1,12 @@
 # Animation
 
-MeshMind keeps the clips of a file through repair, LODs and export, and checks them. It does not create movement.
+Three ways to a clip, all in the same file as the character:
+
+| Way | Tool |
+| :-- | :-- |
+| A ready clip, of any skeleton, in BVH, GLB or FBX | `meshmind:clip_import` |
+| Written by hand, from a few poses | `meshmind:clip_create` |
+| Described in words, by AI | `meshmind:neural_make_motion`, which also passes it to the character |
 
 ## Where clips come from
 
@@ -15,27 +21,40 @@ MeshMind keeps the clips of a file through repair, LODs and export, and checks t
 
 From a video, or for animals: `animation-models.md`.
 
-Kimodo was not run here. Its result is a human movement for a human skeleton: it still goes through the steps below.
+The model was not run here, for lack of a video card. Movements that its authors publish were passed to a clothed fox, and worked. [measured]
+
+**A prompt for Kimodo** is one sentence in English about one person, with how and in which direction: "A tired person walks forward slowly, dragging the left foot". No animals, no two people, no objects.
 
 ## Moving a clip to another skeleton
 
-1. Both in the same rest pose.
-2. Match bones by role: hips, spine, upper arm. Not by name.
-3. Copy rotations. Copy the position only for the hips, scaled by the length of the legs.
-4. Correct the feet with IK so that they do not slide or sink.
-5. Bake to the bones that will be exported.
+`meshmind:clip_import` matches the bones by what they are, copies the turns, scales the steps by the height of the hips and puts the feet on the ground. Read in the answer:
+
+- `mapped_bones`: is each one right? Correct with `bone_map`.
+- `foot_slide_cm`: how far a foot on the ground slips in one frame, at worst. Above 3, look at it. There is no foot IK here: the engine or a person corrects it.
+- `follow_through`: tail, ears and other chains swing behind the body. Turn it off when the engine has springs for them, or they swing twice.
+
+`in_place: true` when the code of the game moves the character. `loop: true` blends the end into the start: choose a clip whose ends are already close, such as whole steps of a walk.
 
 Unity (Humanoid) and Unreal (IK Retargeter) do it inside the engine. When the game uses one of them, prefer that.
 
-**A human clip never moves a tail, ears, wings or muzzle.** Give them springs in the engine, or their own clips in a second layer. Without either, they look like wood.
+**A human clip never moves a tail, ears, wings or muzzle.** Give them follow-through, springs in the engine, or their own clips. Without any, they look like wood.
 
 Correct by hand: arms that cross a wide body, hands that miss the muzzle, a tail through the chair.
 
 ## Clips
+
+- **By hand**, for idles, tails, ears and creatures with no ready clips. Turns are in degrees about the axes of the world:
+
+  ```json
+  {"name": "Idle", "loop": true, "keys": [
+    {"time": 0, "turns": {"Tail01": [0, 0, 15]}},
+    {"time": 1.2, "turns": {"Chest": [2, 0, 0], "Tail01": [0, 0, -15]}, "moves": {"Hips": [0, 0, -0.008]}},
+    {"time": 2.4}]}
+  ```
 
 - One action per clip, with a name: `Idle`, `Walk`, `Run_Fast`.
 - **Loops:** the last frame equals the first. `meshmind:rig_inspect` compares them for the names in `looping_clips`; without it, for names such as Idle, Walk and Run. A difference in the hips can be the character advancing: ask whether the game moves it (in place) or the clip does (root motion).
 - No scale on bones for a Humanoid.
 - 30 frames per second is the usual choice. [practice]
 
-Look at the clip playing before saying it is ready. Numbers do not show a movement that looks wrong.
+Look at `meshmind:clip_preview` from the side and from the front before saying it is ready, and tell the user that it was seen in still pictures. Numbers do not show a movement that looks wrong.
