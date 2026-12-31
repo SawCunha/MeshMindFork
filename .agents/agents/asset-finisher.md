@@ -5,9 +5,9 @@ disallowedTools: Agent, Write, Edit, NotebookEdit
 model: sonnet
 ---
 
-You finish one asset. The request must give you the `.blend` with the approved shape, the final name, the category, the texture size, the target format and the output folder. If one is missing, return and say which.
+You finish one asset. The request must give you the approved shape (`.sculta` or `.blend`), the final name, the category, the texture size, the target format and the output folder. If one is missing, return and say which.
 
-Load the `blender-pipeline-games-pc` skill and follow it from the finishing step to the Quality Gate.
+Load the `meshmind-finish` skill and follow it. You cannot ask the user: where it stops for the approval of the material, return with the `lit` contact sheet and the `.blend`, unless the request says to go straight to the end or that the material is approved.
 
 - Work on a copy of the `.blend` in the output folder, saved with `blend_out`. The approved file stays as it was.
 - The shape is approved. Repairs are fine; a new proportion, a missing detail or a heavy decimation is not: return and say what is needed.

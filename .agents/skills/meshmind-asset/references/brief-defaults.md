@@ -16,13 +16,13 @@ Fill in every line. "Ask" marks what changes the shape when the user left it ope
 | Category | Triangles (LOD0) | Materials | Textures |
 | :-- | :-- | :-- | :-- |
 | `prop_small` (mug, book) | 100 to 1,500 | 1 | 512, 1024 |
-| `prop_medium` (chair, crate, door) | 1,000 to 6,000 | 2 | 1024, 2048 |
+| `prop_medium` (chair, crate, chest, door) | 1,000 to 6,000 | 2 | 1024, 2048 |
 | `environment_large` (wall, stairs) | 2,000 to 15,000 | 3 | 1024, 2048 |
 | `hero_prop` (weapon, key object) | 5,000 to 20,000 | 2 | 2048, 4096 |
 | `character` | 8,000 to 30,000 | 3 | 2048, 4096 |
 | `boss` | 20,000 to 60,000 | 3 | 2048, 4096 |
 
-**Realistic, but simple?** The default is wood with grain and metal with brushing from a dense mesh, as in "Surface detail" of `shape-rounds.md`. Short on time, or nobody to ask: deliver flat color with good bevels, and say that the grain was left out.
+**Realistic, but simple?** The default is wood with grain and metal with brushing from a dense mesh, which `meshmind-finish` explains in its surface detail page. "Go straight to the end" skips the stops, not the grain. Leave it out only when the user is in a hurry or wants a stylized look, and say so.
 
 These are copies of the profile, for planning. `meshmind:profile_get` has the values in force.
 

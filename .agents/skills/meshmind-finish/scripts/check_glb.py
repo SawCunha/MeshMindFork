@@ -90,7 +90,7 @@ def measure(path: Path) -> dict:
         view = doc["bufferViews"][image["bufferView"]] if "bufferView" in image else None
         start = view.get("byteOffset", 0) if view else 0
         size = image_size(blob[start : start + view["byteLength"]]) if view else None
-        images.append({"name": image.get("name", ""), "size": size, "embedded": view is not None})
+        images.append({"name": image.get("name", ""), "size": size, "bytes": view["byteLength"] if view else None, "embedded": view is not None})
 
     materials = []
     for material in doc.get("materials", []):
@@ -137,7 +137,8 @@ def main() -> int:
         print(f"material: {material['name']} ({', '.join(material['maps']) or 'no texture'})")
     for image in data["images"]:
         size = "x".join(map(str, image["size"])) if image["size"] else "unknown size"
-        print(f"image: {image['name']} {size}{'' if image['embedded'] else ', outside the file'}")
+        where = f", {image['bytes'] / 1e6:.2f} MB" if image["embedded"] else ", outside the file"
+        print(f"image: {image['name']} {size}{where}")
     return 0 if data["meshes"] else 1
 
 

@@ -1,6 +1,6 @@
 # Characters
 
-Check the rig in Blender first, with `rigging-qa-blender`.
+Check the rig in Blender first, with `meshmind-rig-check`.
 
 - **Humanoid**, for sharing animations between characters: at least 15 mapped bones. Open Configure and confirm the T-pose and every required bone in green.
 - **Generic**, for creatures and machines: set the Root Node by hand.

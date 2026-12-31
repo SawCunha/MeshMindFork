@@ -51,7 +51,7 @@ Com opções (ex.: escolher agentes):
 curl -fsSL https://github.com/mateus-fraga/MeshMind/releases/latest/download/install.sh | sh -s -- --para claude,agy
 ```
 
-Entram no projeto 3 skills, 2 subagentes, 1 rule, os hooks do Claude Code e o servidor MCP. O que já era seu não é trocado.
+Entram no projeto 5 skills, 2 subagentes, 1 rule, os hooks do Claude Code e o servidor MCP. O que já era seu não é trocado.
 
 **Para atualizar, rode o mesmo comando.** Ele lembra as escolhas em `.meshmind-skills/install.json` e guarda em `.meshmind-skills/previous/` o que você editou.
 
@@ -80,9 +80,11 @@ Se preferir sem paradas, diga "pode fazer direto".
 
 | | Nome | Para quê |
 | :-- | :-- | :-- |
-| Skill | `blender-pipeline-games-pc` | Criar, consertar, texturizar, validar e exportar um prop |
-| Skill | `unity-asset-export` | Levar o asset para a Unity: LOD Group, Mask Map, lightmap, Avatar |
-| Skill | `rigging-qa-blender` | Conferir à mão um rig de personagem |
+| Skill | `meshmind-asset` | **Comece por aqui.** Cria um prop do pedido à entrega, chamando as outras |
+| Skill | `meshmind-shape` | Só a forma, em rodadas rápidas no Sculta |
+| Skill | `meshmind-finish` | Conserta, texturiza, faz LODs, valida e exporta uma malha que já existe |
+| Skill | `meshmind-unity` | Leva o asset para a Unity: LOD Group, Mask Map, lightmap, Avatar |
+| Skill | `meshmind-rig-check` | Confere à mão um rig de personagem |
 | Subagente | `asset-reviewer` | Olha as imagens sem ter feito o asset e aponta defeitos. Não corrige |
 | Subagente | `asset-finisher` | Leva a forma aprovada até o arquivo final |
 | Hooks | Claude Code | Perguntam antes de script solto no Blender e cobram o Quality Gate do que foi exportado |
@@ -94,6 +96,8 @@ Se preferir sem paradas, diga "pode fazer direto".
 A especificação completa da arquitetura, regras de topologia/UV/PBR, contratos das ferramentas MCP, *Quality Gate*, armadilhas *headless* do Blender 5.2 LTS, política de licenciamento e roadmap em 3 fases está em:
 
 - **[MESHMIND.md](./MESHMIND.md)**
+
+Para criar ou mudar uma skill, siga **[docs/skills.md](./docs/skills.md)**: construção e validação.
 
 ---
 

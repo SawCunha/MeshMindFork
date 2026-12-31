@@ -18,11 +18,21 @@ Correções da Fase 1, encontradas rodando o pipeline em Blender 5.2.6 de verdad
 - **Malha que já tem textura** pode ganhar UV novo: a cor antiga é transferida no bake.
 - **Shape keys** preservadas também no FBX, que não leva mais câmera nem luz.
 - **Proveniência:** malha externa só é `commercial_safe` com `license_id`; versões do MeshMind e do Blender corretas.
+- **Distância entre malhas** medida até a superfície. Antes, um arquivo comparado com ele mesmo podia reprovar (`GEO_HAUSDORFF_EXCEEDED`).
 - **Prévias** com três luzes e uma folha com todas as vistas.
 
 **Skills, subagentes, hooks e rules**
 
 - Skills reescritas no padrão da Anthropic, em inglês, com resposta no idioma do usuário: dizem quando usar e quando não usar, e o detalhe fica em `references/`.
+- **Uma skill por etapa, com um orquestrador e nomes novos.** Atualizar tira os nomes antigos e guarda o que você editou neles.
+
+  | Antes | Agora |
+  | :-- | :-- |
+  | `blender-pipeline-games-pc` | `meshmind-asset` (conduz do pedido à entrega), `meshmind-shape` (forma) e `meshmind-finish` (malha pronta até o arquivo final) |
+  | `unity-asset-export` | `meshmind-unity` |
+  | `rigging-qa-blender` | `meshmind-rig-check` |
+
+- **Guia [docs/skills.md](docs/skills.md)** de construção e validação de skills, com pedidos de teste de disparo em `tests/skill-evals/`.
 - **Rodadas de aprovação:** a forma é mostrada ao usuário antes de UV e bake, e o material antes de exportar.
 - Subagentes `asset-reviewer` e `asset-finisher`.
 - Hooks do Claude Code: perguntam antes de script solto no Blender e cobram o Quality Gate do que foi exportado.

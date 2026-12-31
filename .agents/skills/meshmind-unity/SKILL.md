@@ -1,6 +1,6 @@
 ---
-name: unity-asset-export
-description: Prepares finished 3D assets for Unity and sets up their import in URP, HDRP or Built-in, covering FBX or GLB choice, axes and scale, ORM to Mask Map conversion, LOD Group names, lightmap UVs, Humanoid or Generic Avatar and BlendShapes. Use when the target engine is Unity and a model already exists, or when a model arrives in Unity rotated, at the wrong scale, too shiny or matte, pink, without LODs, with lightmap seams or with missing blend shapes, or when the user mentions glTFast, FBX import settings, Mask Map, metallic smoothness, UV2 or Avatar mapping. Not for creating, repairing or baking the mesh (blender-pipeline-games-pc), checking bones and weights in Blender (rigging-qa-blender), Unreal or Godot, or for Unity scene lighting, shaders, gameplay code or build size.
+name: meshmind-unity
+description: Prepares finished 3D assets for Unity and sets up their import in URP, HDRP or Built-in, covering FBX or GLB choice, axes and scale, ORM to Mask Map conversion, LOD Group names, lightmap UVs, Humanoid or Generic Avatar and BlendShapes. Use when the target engine is Unity and a model already exists, or when a model arrives in Unity rotated, at the wrong scale, too shiny or matte, pink, without LODs, with lightmap seams or with missing blend shapes, or when the user mentions glTFast, FBX import settings, Mask Map, metallic smoothness, UV2 or Avatar mapping. Not for creating, repairing or baking the mesh (meshmind-finish), checking bones and weights in Blender (meshmind-rig-check), Unreal or Godot, or for Unity scene lighting, shaders, gameplay code or build size.
 ---
 
 # Bringing an asset into Unity
@@ -26,8 +26,8 @@ Then read the page of the format: `references/fbx.md` or `references/gltfast.md`
 
 ## 2. Export
 
-- The asset passed the Quality Gate. Not yet? Use `blender-pipeline-games-pc` first.
-- FBX: `meshmind:asset_export` with `format: "fbx"`. All `_LODn` levels go in one file.
+- The asset passed the Quality Gate. Not yet? Use `meshmind-finish` first.
+- FBX: `meshmind:asset_export` with `format: "fbx"`. All `_LODn` levels of a part go in one file, and each moving part gets its own file.
 - GLB: `meshmind:asset_export` as it is. It carries LOD0.
 
 ## 3. Textures

@@ -1,6 +1,6 @@
 ---
-name: rigging-qa-blender
-description: Guides a manual audit of a game character rig in Blender 5.x and reports each problem with its bone, vertex group or action, covering unapplied transforms, deform bone hierarchy, bone roll, left and right symmetry, unweighted vertices, more than 4 influences, broken constraints and drivers, IK flips, slotted actions and shape keys. Use when the user asks to check, review or debug an armature, rig, skinning or weight painting, says that a mesh deforms badly, that a knee or elbow flips, that vertices stay behind or that an animation breaks after export, or before exporting a rigged character to an engine. Not for static props (blender-pipeline-games-pc), mapping the Humanoid Avatar inside Unity (unity-asset-export), animating a character, or generating a rig automatically from a mesh.
+name: meshmind-rig-check
+description: Guides a manual audit of a game character rig in Blender 5.x and reports each problem with its bone, vertex group or action, covering unapplied transforms, deform bone hierarchy, bone roll, left and right symmetry, unweighted vertices, more than 4 influences, broken constraints and drivers, IK flips, slotted actions and shape keys. Use when the user asks to check, review or debug an armature, rig, skinning or weight painting, says that a mesh deforms badly, that a knee or elbow flips, that vertices stay behind or that an animation breaks after export, or before exporting a rigged character to an engine. Not for static props (meshmind-finish), mapping the Humanoid Avatar inside Unity (meshmind-unity), animating a character, or generating a rig automatically from a mesh.
 ---
 
 # Checking a game rig in Blender

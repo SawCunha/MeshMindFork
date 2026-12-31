@@ -2,13 +2,6 @@
 
 Open the picture. A file that exists proves nothing.
 
-**Shape preview (Sculta, four views)**
-
-- Front and side: proportions, heights, thickness. Would a person of 1.75 m use this?
-- Top: symmetry, spacing, how far the legs are set back.
-- Every part of the brief is there. Nothing floats, nothing is sunk.
-- Seen small, is the object still recognizable by its outline?
-
 **`culling_magenta`**: any magenta is a face turned inside out. Run `mesh_repair`; if it stays, the surface has a hole or a thickness of zero.
 
 **`normals`**: colors change smoothly over curves and sharply at hard edges. A stain in the middle of a flat face is bad shading: add a bevel or triangulate.

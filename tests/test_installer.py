@@ -19,7 +19,7 @@ installer = importlib.util.module_from_spec(spec)
 sys.modules["install_skills"] = installer
 spec.loader.exec_module(installer)
 
-SKILL = ".claude/skills/unity-asset-export"
+SKILL = ".claude/skills/meshmind-unity"
 
 
 class InstallerCase(unittest.TestCase):
@@ -142,7 +142,7 @@ class TestKeepsUserWork(InstallerCase):
         (self.dir / ".claude/skills").symlink_to("../.agents/skills")
         self.run_it("--para", "claude,opencode")
         self.run_it("--para", "opencode")
-        self.assertTrue((self.dir / ".agents/skills/unity-asset-export/SKILL.md").is_file())
+        self.assertTrue((self.dir / ".agents/skills/meshmind-unity/SKILL.md").is_file())
         self.run_it("--para", "claude")
         self.run_it("--remover")
         self.assertTrue((self.dir / ".claude/skills").is_symlink())
@@ -168,7 +168,7 @@ class TestStateFile(InstallerCase):
         self.assertFalse((self.dir / ".claude").exists())
         self.assertFalse((self.dir / "CLAUDE.md").exists())
         self.assertFalse((self.dir / ".mcp.json").exists())
-        self.assertTrue((self.dir / ".agents/skills/unity-asset-export/SKILL.md").is_file())
+        self.assertTrue((self.dir / ".agents/skills/meshmind-unity/SKILL.md").is_file())
         self.run_it("--remover")
         self.assertEqual(self.files(), {})
 
@@ -187,6 +187,26 @@ class TestStateFile(InstallerCase):
         self.run_it()
         self.assertEqual(sorted(p.name for p in (self.dir / ".claude/rules").iterdir()), ["3d-assets.md"])
         self.assertFalse(edited.exists())
+        self.assertEqual(len(self.previous()), 1)
+
+    def test_update_takes_out_the_old_skill_names(self) -> None:
+        old = self.write(".claude/skills/unity-asset-export/SKILL.md", "old skill").parent
+        edited = self.write(".claude/skills/blender-pipeline-games-pc/SKILL.md", "edited by the user").parent
+        own = self.write(".claude/skills/rigging-qa-blender/SKILL.md", "made by the user")
+        self.write(".meshmind-skills/install.json", json.dumps({
+            "version": "0.2.0", "agents": ["claude"], "include_rules": True,
+            "installed_paths": [".claude/skills/unity-asset-export", ".claude/skills/blender-pipeline-games-pc"],
+            "instruction_files": ["CLAUDE.md"],
+            "hashes": {
+                ".claude/skills/unity-asset-export": installer.dir_digest(old),
+                ".claude/skills/blender-pipeline-games-pc": "0" * 64,
+            },
+        }))
+        self.run_it()
+        names = {p.name for p in (self.dir / ".claude/skills").iterdir()}
+        self.assertEqual(names, {p.name for p in installer.list_source_skills()} | {"rigging-qa-blender"})
+        self.assertFalse(edited.exists())
+        self.assertEqual(own.read_text(), "made by the user")
         self.assertEqual(len(self.previous()), 1)
 
     def test_update_of_a_windows_0_2_0(self) -> None:

@@ -65,8 +65,22 @@ class TestSkills(unittest.TestCase):
                 for tool, field in re.findall(r"meshmind:(\w+)`(?: with| \()? `(\w+)(?::|`)", text):
                     self.assertIn(field, TOOLS[tool]["inputSchema"]["properties"], tool)
 
+    def test_every_skill_named_exists(self) -> None:
+        real = {s.name for s in SKILLS}
+        paths = [p for s in SKILLS for p in s.rglob("*.md")] + AGENTS + [ROOT / ".agents/rules/3d-assets.md", ROOT / "README.md"]
+        for path in paths:
+            text = path.read_text(encoding="utf-8")
+            with self.subTest(path.name):
+                self.assertEqual(set(re.findall(r"[`(](meshmind-(?!skills)[a-z-]+)[`)]", text)) - real, set())
+                self.assertNotRegex(text, r"blender-pipeline-games-pc|unity-asset-export|rigging-qa-blender")
+
+    def test_trigger_cases(self) -> None:
+        cases = json.loads((ROOT / "tests/skill-evals/triggers.json").read_text(encoding="utf-8"))
+        self.assertEqual({c["skill"] for c in cases}, {s.name for s in SKILLS} | {None})
+        self.assertEqual(len({c["query"] for c in cases}), len(cases))
+
     def test_budget_table_matches_the_profile(self) -> None:
-        text = (ROOT / ".agents/skills/blender-pipeline-games-pc/references/brief-defaults.md").read_text()
+        text = (ROOT / ".agents/skills/meshmind-asset/references/brief-defaults.md").read_text()
         for name, budget in load_profile().raw["budgets"].items():
             row = next(line for line in text.splitlines() if line.startswith(f"| `{name}`"))
             self.assertIn(f"{budget['tris_min']:,} to {budget['tris_max']:,}", row)
@@ -118,7 +132,7 @@ class TestSkillScripts(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             glb = Path(tmp) / "x.glb"
             glb.write_bytes(struct.pack("<III", 0x46546C67, 2, 20 + len(text)) + struct.pack("<II", len(text), 0x4E4F534A) + text)
-            data = json.loads(self.run_script("blender-pipeline-games-pc/scripts/check_glb.py", str(glb), "--json"))
+            data = json.loads(self.run_script("meshmind-finish/scripts/check_glb.py", str(glb), "--json"))
         self.assertEqual((data["size_m"], data["base_height_m"], data["triangles"]), ([2, 1, 1], 1, 2))
 
     def test_orm_to_mask(self) -> None:
@@ -129,7 +143,7 @@ class TestSkillScripts(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             orm = Path(tmp) / "T_X_ORM.png"
             Image.new("RGB", (2, 2), (200, 50, 255)).save(orm)
-            self.run_script("unity-asset-export/scripts/orm_to_mask.py", str(orm))
+            self.run_script("meshmind-unity/scripts/orm_to_mask.py", str(orm))
             with Image.open(Path(tmp) / "T_X_MaskMap.png") as mask:
                 self.assertEqual(mask.getpixel((0, 0)), (255, 200, 255, 205))
 
