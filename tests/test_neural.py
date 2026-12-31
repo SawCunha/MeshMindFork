@@ -1,0 +1,215 @@
+"""Unit tests for Phase 2 neural adapter registry, license guardrails and MCP tools."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from meshmind.mcp_server import MeshMindMCPServer
+from meshmind.neural import (
+    NeuralAdapter,
+    NeuralRequest,
+    NeuralResult,
+    SubprocessNeuralAdapter,
+    available_perceptual_backends,
+    check_image_similarity,
+    create_default_registry,
+    slice_prop_sheet,
+    validate_background_remover,
+)
+from meshmind.neural.subprocess_adapter import parse_command_template, render_command
+
+
+class _DummyAdapter(NeuralAdapter):
+    def __init__(self, spec) -> None:
+        self.spec = spec
+        self.last_request: NeuralRequest | None = None
+
+    def is_available(self) -> bool:
+        return True
+
+    def generate(self, request: NeuralRequest) -> NeuralResult:
+        self.last_request = request
+        request.output_path.write_bytes(b"glTF-dummy")
+        return NeuralResult(
+            ok=True,
+            backend_id=self.spec.id,
+            output_path=str(request.output_path),
+            license_id=self.spec.license.license_id,
+            commercial_safe=self.spec.license.commercial_safe,
+            seed=request.seed,
+            metadata={"background_remover": request.background_remover},
+        )
+
+
+class TestNeuralRegistry(unittest.TestCase):
+    def test_default_catalog_separates_mit_and_opt_in(self) -> None:
+        registry = create_default_registry()
+        all_ids = {b["id"] for b in registry.list_backends()}
+        self.assertEqual(
+            all_ids,
+            {"pixal3d", "trellis2", "partcrafter", "triposr", "sf3d", "hunyuan3d"},
+        )
+        safe_ids = {b["id"] for b in registry.list_backends(commercial_only=True)}
+        self.assertEqual(safe_ids, {"pixal3d", "trellis2", "partcrafter", "triposr"})
+        default_ids = {b["id"] for b in registry.list_backends(include_opt_in=False)}
+        self.assertEqual(default_ids, safe_ids)
+
+    def test_blocks_non_commercial_background_remover(self) -> None:
+        for bad in ("bria-rmbg-2.0", "BRIA_RMBG_2", "rmbg-2.0"):
+            with self.assertRaises(ValueError):
+                validate_background_remover(bad)
+        for good in ("birefnet-lite", "rembg", "none"):
+            self.assertEqual(validate_background_remover(good), good)
+
+    def test_requires_opt_in_for_restricted_backends(self) -> None:
+        registry = create_default_registry()
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out.glb"
+            img = Path(tmp) / "ref.png"
+            img.write_bytes(b"png")
+            for restricted in ("sf3d", "hunyuan3d"):
+                with self.assertRaises(PermissionError):
+                    registry.generate(
+                        NeuralRequest(backend_id=restricted, output_path=out, image_path=img)
+                    )
+            # With explicit opt-in, returns structured unavailable result (no local plugin)
+            res = registry.generate(
+                NeuralRequest(
+                    backend_id="hunyuan3d",
+                    output_path=out,
+                    prompt="wooden crate",
+                    accept_restricted_license=True,
+                )
+            )
+            self.assertFalse(res.ok)
+            self.assertFalse(res.commercial_safe)
+            self.assertTrue(any("Tencent-Hunyuan-Community" in w for w in res.warnings))
+
+    def test_image_only_backend_requires_image_path(self) -> None:
+        registry = create_default_registry()
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(ValueError):
+                registry.generate(
+                    NeuralRequest(
+                        backend_id="pixal3d",
+                        output_path=Path(tmp) / "out.glb",
+                        prompt="chair",
+                    )
+                )
+
+    def test_mcp_tools_with_registered_adapter(self) -> None:
+        registry = create_default_registry()
+        adapter = _DummyAdapter(registry.get_spec("pixal3d"))
+        registry.register_adapter(adapter)
+        server = MeshMindMCPServer(neural_registry=registry)
+
+        tool_names = {t["name"] for t in server.list_tools()}
+        self.assertIn("neural_list_backends", tool_names)
+        self.assertIn("neural_generate_asset", tool_names)
+
+        listed = server.call_tool("neural_list_backends", {"commercial_only": True})
+        pixal = next(b for b in listed["backends"] if b["id"] == "pixal3d")
+        self.assertTrue(pixal["available"])
+        self.assertTrue(pixal["license"]["commercial_safe"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            img = Path(tmp) / "chair.png"
+            out = Path(tmp) / "chair.glb"
+            img.write_bytes(b"png")
+            gen = server.call_tool(
+                "neural_generate_asset",
+                {
+                    "backend_id": "pixal3d",
+                    "image_path": str(img),
+                    "output_path": str(out),
+                    "seed": 42,
+                    "pixel_match": True,
+                },
+            )
+            self.assertTrue(gen["ok"])
+            self.assertTrue(gen["commercial_safe"])
+            self.assertEqual(gen["seed"], 42)
+            self.assertTrue(out.is_file())
+            self.assertIn("mesh_repair", gen["next_pipeline_steps"])
+            self.assertIn("asset_validate", gen["next_pipeline_steps"])
+            assert adapter.last_request is not None
+            self.assertTrue(adapter.last_request.pixel_match)
+
+
+class TestSubprocessAndHelpers(unittest.TestCase):
+    def test_command_template_parsing_and_rendering(self) -> None:
+        self.assertEqual(parse_command_template('["tool", "--out", "{output}"]'), ["tool", "--out", "{output}"])
+        self.assertEqual(parse_command_template("tool --in {image}"), ["tool", "--in", "{image}"])
+        req = NeuralRequest(
+            backend_id="pixal3d",
+            output_path=Path("/tmp/out.glb"),
+            image_path=Path("/tmp/in.png"),
+            seed=7,
+        )
+        rendered = render_command(["tool", "--in", "{image}", "--out", "{output}", "--seed", "{seed}"], req)
+        self.assertEqual(rendered, ["tool", "--in", "/tmp/in.png", "--out", "/tmp/out.glb", "--seed", "7"])
+
+    def test_subprocess_adapter_runs_and_hashes_output(self) -> None:
+        script = "import pathlib, sys; pathlib.Path(sys.argv[1]).write_bytes(b'glTF-bytes')"
+        template = json.dumps([sys.executable, "-c", script, "{output}"])
+        with mock.patch.dict(os.environ, {"MESHMIND_PIXAL3D_CMD": template}):
+            registry = create_default_registry()
+            with tempfile.TemporaryDirectory() as tmp:
+                img = Path(tmp) / "ref.png"
+                out = Path(tmp) / "gen.glb"
+                img.write_bytes(b"png")
+                res = registry.generate(
+                    NeuralRequest(backend_id="pixal3d", output_path=out, image_path=img, seed=9)
+                )
+                self.assertTrue(res.ok, res.error)
+                self.assertTrue(res.commercial_safe)
+                self.assertEqual(res.metadata["output_bytes"], len(b"glTF-bytes"))
+                self.assertEqual(len(res.metadata["output_sha256"]), 64)
+
+    def test_subprocess_adapter_reports_error_on_failure(self) -> None:
+        registry = create_default_registry()
+        adapter = SubprocessNeuralAdapter(
+            registry.get_spec("triposr"),
+            [sys.executable, "-c", "import sys; sys.stderr.write('boom'); sys.exit(3)"],
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            img = Path(tmp) / "ref.png"
+            out = Path(tmp) / "gen.glb"
+            img.write_bytes(b"png")
+            res = adapter.generate(NeuralRequest(backend_id="triposr", output_path=out, image_path=img))
+            self.assertFalse(res.ok)
+            self.assertIn("boom", res.error or "")
+
+    @unittest.skipUnless(importlib.util.find_spec("PIL"), "Pillow not installed")
+    def test_prop_sheet_slicer_and_image_similarity(self) -> None:
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as tmp:
+            sheet = Path(tmp) / "sheet.png"
+            out_dir = Path(tmp) / "cells"
+            Image.new("RGB", (64, 64), (128, 64, 32)).save(sheet)
+            manifest = slice_prop_sheet(sheet, out_dir, rows=2, cols=2, prefix="SM_Crate")
+            self.assertEqual(len(manifest["cells"]), 4)
+            self.assertTrue(Path(manifest["manifest_path"]).is_file())
+            self.assertTrue(Path(manifest["cells"][0]["image_path"]).is_file())
+
+            if available_perceptual_backends()["numpy"]:
+                sim = check_image_similarity(
+                    Path(manifest["cells"][0]["image_path"]),
+                    Path(manifest["cells"][1]["image_path"]),
+                    size=16,
+                )
+                self.assertTrue(sim["available"])
+                self.assertAlmostEqual(sim["rmse_norm"], 0.0, places=5)
+                self.assertAlmostEqual(sim["cosine_similarity"], 1.0, places=5)
+
+
+if __name__ == "__main__":
+    unittest.main()

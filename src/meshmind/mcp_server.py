@@ -12,6 +12,15 @@ from meshmind import __version__
 from meshmind.blender_bridge import BlenderBridge
 from meshmind.geometry_qa import compute_hausdorff_distance, detect_floaters
 from meshmind.gltf_check import inspect_glb
+from meshmind.neural import (
+    ALLOWED_BG_REMOVERS,
+    NeuralRegistry,
+    NeuralRequest,
+    check_image_similarity,
+    compute_chamfer_distance,
+    create_default_registry,
+    slice_prop_sheet,
+)
 from meshmind.profiles import list_profiles, load_profile
 from meshmind.provenance import is_commercial_safe, write_provenance_for_asset
 from meshmind.quality_gate import validate_scene_report
@@ -84,10 +93,12 @@ class MeshMindMCPServer:
         bridge: BlenderBridge | None = None,
         policy: ExecutionPolicy | None = None,
         sculta_bridge: ScultaBridge | None = None,
+        neural_registry: NeuralRegistry | None = None,
     ) -> None:
         self.policy = policy or ExecutionPolicy.from_env()
         self.bridge = bridge or BlenderBridge(policy=self.policy)
         self.sculta = sculta_bridge or ScultaBridge()
+        self.neural = neural_registry or create_default_registry()
         self._tools: dict[str, tuple[dict[str, Any], Callable[[dict[str, Any]], dict[str, Any]]]] = {}
         self._register_builtin_tools()
 
@@ -133,6 +144,76 @@ class MeshMindMCPServer:
                 "command": self.sculta.command,
                 "minimum_recommended_version": MINIMUM_RECOMMENDED_VERSION,
             },
+        )
+        self._register(
+            _tool_spec(
+                "neural_list_backends",
+                "List Phase 2 neural 3D generation backends, hardware requirements, availability, "
+                "and commercial licensing status. No model weights are bundled in MeshMind.",
+                {
+                    "include_opt_in": {"type": "boolean", "default": True},
+                    "commercial_only": {"type": "boolean", "default": False},
+                },
+            ),
+            self._handle_neural_list_backends,
+        )
+        self._register(
+            _tool_spec(
+                "neural_generate_asset",
+                "Generate a raw 3D mesh from an image or text prompt using a registered Phase 2 neural "
+                "adapter plugin. Enforces MIT background removal (birefnet-lite/rembg) and explicit "
+                "opt-in for restricted backends (sf3d, hunyuan3d). Generated meshes must still pass "
+                "through the Blender repair/retopo/UV/bake/Quality Gate pipeline.",
+                {
+                    "backend_id": {"type": "string", "default": "pixal3d"},
+                    "output_path": {"type": "string"},
+                    "image_path": {"type": "string"},
+                    "prompt": {"type": "string"},
+                    "seed": {"type": "integer"},
+                    "background_remover": {
+                        "type": "string",
+                        "enum": sorted(ALLOWED_BG_REMOVERS),
+                        "default": "birefnet-lite",
+                    },
+                    "pixel_match": {"type": "boolean", "default": False},
+                    "prop_sheet": {"type": "boolean", "default": False},
+                    "accept_restricted_license": {"type": "boolean", "default": False},
+                },
+                required=["output_path"],
+            ),
+            self._handle_neural_generate_asset,
+        )
+        self._register(
+            _tool_spec(
+                "neural_slice_prop_sheet",
+                "Slice a grid prop-sheet image into individual PNG crops and a manifest JSON "
+                "for batch Phase 2 image-to-3D generation.",
+                {
+                    "image_path": {"type": "string"},
+                    "output_dir": {"type": "string"},
+                    "rows": {"type": "integer", "minimum": 1},
+                    "cols": {"type": "integer", "minimum": 1},
+                    "prefix": {"type": "string", "default": "SM_Prop"},
+                    "padding_px": {"type": "integer", "default": 0},
+                },
+                required=["image_path", "output_dir", "rows", "cols"],
+            ),
+            self._handle_neural_slice_prop_sheet,
+        )
+        self._register(
+            _tool_spec(
+                "neural_perceptual_check",
+                "Run optional Phase 2 similarity checks (Chamfer distance between meshes and/or "
+                "image similarity between reference and render) and report installed backends.",
+                {
+                    "reference_image": {"type": "string"},
+                    "rendered_image": {"type": "string"},
+                    "mesh_a_path": {"type": "string"},
+                    "mesh_b_path": {"type": "string"},
+                    "samples": {"type": "integer", "default": 4096},
+                },
+            ),
+            self._handle_neural_perceptual_check,
         )
         self._register(
             _tool_spec(
@@ -692,6 +773,65 @@ class MeshMindMCPServer:
             "report": res.stdout.strip(),
             "warnings": res.warnings,
         }
+
+    def _handle_neural_list_backends(self, args: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "backends": self.neural.list_backends(
+                include_opt_in=bool(args.get("include_opt_in", True)),
+                commercial_only=bool(args.get("commercial_only", False)),
+            ),
+            "allowed_background_removers": sorted(ALLOWED_BG_REMOVERS),
+        }
+
+    def _handle_neural_generate_asset(self, args: dict[str, Any]) -> dict[str, Any]:
+        req = NeuralRequest(
+            backend_id=str(args.get("backend_id", "pixal3d")),
+            output_path=Path(args["output_path"]),
+            image_path=Path(args["image_path"]) if args.get("image_path") else None,
+            prompt=str(args["prompt"]) if args.get("prompt") else None,
+            seed=int(args["seed"]) if args.get("seed") is not None else None,
+            background_remover=str(args.get("background_remover", "birefnet-lite")),
+            pixel_match=bool(args.get("pixel_match", False)),
+            prop_sheet=bool(args.get("prop_sheet", False)),
+            accept_restricted_license=bool(args.get("accept_restricted_license", False)),
+        )
+        result = self.neural.generate(req)
+        payload = result.to_dict()
+        payload["next_pipeline_steps"] = [
+            "scene_import_mesh",
+            "mesh_repair",
+            "mesh_retopo",
+            "uv_unwrap_and_pack",
+            "bake_pbr_maps",
+            "asset_validate",
+            "asset_export",
+        ]
+        return payload
+
+    def _handle_neural_slice_prop_sheet(self, args: dict[str, Any]) -> dict[str, Any]:
+        return slice_prop_sheet(
+            Path(args["image_path"]),
+            Path(args["output_dir"]),
+            rows=int(args["rows"]),
+            cols=int(args["cols"]),
+            prefix=str(args.get("prefix", "SM_Prop")),
+            padding_px=int(args.get("padding_px", 0)),
+        )
+
+    def _handle_neural_perceptual_check(self, args: dict[str, Any]) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        if args.get("reference_image") and args.get("rendered_image"):
+            out["image_similarity"] = check_image_similarity(
+                Path(args["reference_image"]),
+                Path(args["rendered_image"]),
+            )
+        if args.get("mesh_a_path") and args.get("mesh_b_path"):
+            out["chamfer"] = compute_chamfer_distance(
+                Path(args["mesh_a_path"]),
+                Path(args["mesh_b_path"]),
+                samples=int(args.get("samples", 4096)),
+            )
+        return out
 
     def _handle_sculta_prototype_to_blender(self, args: dict[str, Any]) -> dict[str, Any]:
         script_path = Path(args["script_path"])

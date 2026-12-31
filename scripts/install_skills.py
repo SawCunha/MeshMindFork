@@ -54,6 +54,10 @@ END_MARK = "<!-- meshmind-skills:fim -->"
 MCP_NAME = "meshmind"
 REPO_URL = "https://github.com/mateus-fraga/MeshMind"
 
+AGY_PLUGIN_DIR = ".agents/plugins/meshmind"
+AGY_PLUGIN_MANIFEST = f"{AGY_PLUGIN_DIR}/plugin.json"
+AGY_MCP_CONFIG = f"{AGY_PLUGIN_DIR}/mcp_config.json"
+
 AGENTS: dict[str, dict[str, str]] = {
     "claude": {
         "label": "Claude Code",
@@ -77,6 +81,7 @@ AGENTS: dict[str, dict[str, str]] = {
         "rules": ".agents/rules",
         "agents": ".agents/agents",
         "doc": "AGENTS.md",
+        "mcp": AGY_MCP_CONFIG,
     },
 }
 CLAUDE_SETTINGS = ".claude/settings.json"
@@ -84,7 +89,7 @@ HOOK_FILE = "meshmind_hooks.py"
 
 # Únicas pastas em que o instalador põe ou tira coisas. A 0.2.0 também usava .opencode/rules.
 OWNED_DIRS = {a[k] for a in AGENTS.values() for k in ("skills", "rules", "agents", "hooks") if k in a}
-OWNED_DIRS.add(".opencode/rules")
+OWNED_DIRS.update({".opencode/rules", AGY_PLUGIN_DIR})
 
 _VERSION_FILE = ROOT / "VERSION"
 VERSION = _VERSION_FILE.read_text(encoding="utf-8").strip() if _VERSION_FILE.is_file() else "0.0.0"
@@ -565,6 +570,14 @@ class Installer:
                     if key == "opencode" and (self.target / "opencode.jsonc").is_file():
                         print("    [NOTA] opencode.jsonc encontrado: ligue o servidor MCP à mão (docs/installation.md)")
                     else:
+                        if key == "agy":
+                            manifest = json.dumps(
+                                {"name": MCP_NAME, "repository": REPO_URL},
+                                indent=2,
+                                ensure_ascii=False,
+                            ) + "\n"
+                            manifest_bytes = manifest.encode("utf-8")
+                            self.put(AGY_PLUGIN_MANIFEST, manifest_bytes, text_digest(manifest_bytes))
                         entry = mcp_entry(key)
                         if self.json_entry(spec["mcp"], "mcp" if key == "opencode" else "mcpServers", entry):
                             mcp_entries[spec["mcp"]] = entry
@@ -602,6 +615,13 @@ class Installer:
         for rel in self.state.get("mcp_entries") or {}:
             if rel in {a.get("mcp") for a in AGENTS.values()}:
                 self.json_entry(rel, "mcp" if rel == "opencode.json" else "mcpServers", None)
+        if not self.dry:
+            plugin_dir = self.target / AGY_PLUGIN_DIR
+            for folder in (plugin_dir, plugin_dir.parent, plugin_dir.parent.parent):
+                if folder == self.target or folder.is_symlink():
+                    break
+                if folder.is_dir() and not any(folder.iterdir()):
+                    folder.rmdir()
         if (self.target / CLAUDE_SETTINGS).is_file():
             self.settings_hooks({})
         if not self.dry:
@@ -780,8 +800,12 @@ def run(argv: list[str] | None = None) -> int:
         mcp=choice(args.use_mcp, "include_mcp"),
     )
     if "agy" in agents:
-        print("    [NOTA] No Antigravity o servidor MCP é ligado à mão, no mcp_config.json:")
-        print("           " + json.dumps({"mcpServers": {MCP_NAME: mcp_entry("agy")}}))
+        if choice(args.use_mcp, "include_mcp"):
+            print(f"    [NOTA] No Antigravity o servidor MCP foi registrado no plugin {AGY_PLUGIN_DIR}/mcp_config.json.")
+            print("           Para uso global em todos os projetos, copie para ~/.gemini/config/mcp_config.json (docs/installation.md).")
+        else:
+            print("    [NOTA] No Antigravity o servidor MCP pode ser ligado globalmente em ~/.gemini/config/mcp_config.json:")
+            print("           " + json.dumps({"mcpServers": {MCP_NAME: mcp_entry("agy")}}))
     print_dependencies(target)
     print("==> Concluído. Abra o agente de novo nesta pasta para ele ler o que entrou.")
     return 0

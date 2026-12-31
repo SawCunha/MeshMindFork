@@ -296,6 +296,8 @@ class TestChoices(InstallerCase):
         self.assertIn("mode: subagent", read(".opencode/agents/asset-finisher.md"))
         self.assertIn("subagent: true", read(".agents/agents/asset-finisher.md"))
         self.assertEqual(json.loads(read("opencode.json"))["mcp"]["meshmind"]["type"], "local")
+        self.assertEqual(json.loads(read(".agents/plugins/meshmind/plugin.json"))["name"], "meshmind")
+        self.assertIn("meshmind", json.loads(read(".agents/plugins/meshmind/mcp_config.json"))["mcpServers"])
 
     def test_nothing_global_is_installed(self) -> None:
         with (

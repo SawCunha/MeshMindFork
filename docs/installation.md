@@ -12,7 +12,7 @@ O instalador cuida do `uv`, do Python (`>= 3.11`) e do que entra no seu projeto.
 | Subagentes | `.claude/agents/` | `.opencode/agents/` | `.agents/agents/` |
 | Rule | `.claude/rules/` | não tem | `.agents/rules/` |
 | Hooks | `.claude/hooks/` e `.claude/settings.json` | não tem | não tem |
-| Servidor MCP | `.mcp.json` | `opencode.json` | à mão (abaixo) |
+| Servidor MCP | `.mcp.json` | `opencode.json` | `.agents/plugins/meshmind/mcp_config.json` |
 | Instruções | bloco no `CLAUDE.md` | bloco no `AGENTS.md` | bloco no `AGENTS.md` |
 
 Nos arquivos que são seus (`CLAUDE.md`, `AGENTS.md`, `settings.json`, `.mcp.json`, `opencode.json`), só a parte do MeshMind entra ou sai.
@@ -83,7 +83,7 @@ O workflow [publish.yml](../.github/workflows/publish.yml) valida que a tag bate
 
 ## Ligar o servidor MCP à mão
 
-Use [examples/mcp_config.json](../examples/mcp_config.json). No Antigravity, copie o conteúdo para o `mcp_config.json` dele. Quem usa `opencode.jsonc` acrescenta `meshmind` em `mcp`, com `"type": "local"` e o mesmo comando em `command`.
+Use [examples/mcp_config.json](../examples/mcp_config.json). No Antigravity, o instalador já cria o plugin de workspace em `.agents/plugins/meshmind/` (`plugin.json` + `mcp_config.json`), descoberto automaticamente ao abrir o projeto. Se preferir ativar globalmente em todos os projetos, copie o conteúdo para `~/.gemini/config/mcp_config.json`. Quem usa `opencode.jsonc` acrescenta `meshmind` em `mcp`, com `"type": "local"` e o mesmo comando em `command`.
 
 A primeira partida baixa o servidor e as dependências, e pode demorar.
 
