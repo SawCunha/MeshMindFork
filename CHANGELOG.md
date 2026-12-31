@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.0
+
+- **Skill `blender-pipeline-games-pc` revisada após teste real (`TestMesh`):**
+  - **Passo 0 — Briefing obrigatório:** pergunta dimensões, estilo, materiais, detalhes funcionais, categoria e resolução quando o pedido for aberto.
+  - **Sculta como *first-choice* para *hard-surface*:** instrução explícita via MCP (`sculta_prototype_to_blender`) ou CLI (`npx -y sculta-3d eval --strict --out base.glb script.sculta` + `--render`).
+  - **Checagem real de ambiente:** inclui `/snap/bin/blender` e proíbe fallback silencioso para script Python 2D improvisado.
+  - **Entrega visual obrigatória:** sempre exibir o render 3D real, tabela de métricas, `.blend` final (para `File > Open`) e `.glb` (com aviso para abrir via `File > Import > glTF 2.0`).
+  - **Tabela de Import/Export do Blender 5.x:** `bpy.ops.import_scene.gltf`/`fbx` e `bpy.ops.wm.obj_import`/`stl_import`/`ply_import`/`usd_import`.
+
 ## 0.1.2
 
 - **Correção no destino padrão do instalador:** `scripts/install_skills.py` agora usa o diretório atual (`cwd`) em vez do diretório temporário extraído da release (`/tmp/meshmind-install.*`), garantindo que `curl ... | sh` instale as skills e rules na pasta real do projeto.
