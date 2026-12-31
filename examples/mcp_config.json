@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "meshmind": {
+      "command": "/home/mateusfragag/Documents/prjects-meteus/MeshMind/.venv/bin/meshmind",
+      "args": ["serve"],
+      "env": {
+        "PYTHONUTF8": "1"
+      }
+    }
+  }
+}

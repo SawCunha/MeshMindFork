@@ -34,10 +34,12 @@ class BlenderBridge:
         *,
         policy: ExecutionPolicy | None = None,
         timeout_seconds: int = 300,
+        allow_autoexec: bool = False,
     ) -> None:
         self.blender_bin = find_blender_executable(blender_bin)
         self.policy = policy or ExecutionPolicy()
         self.timeout_seconds = timeout_seconds
+        self.allow_autoexec = allow_autoexec
 
     @property
     def available(self) -> bool:
@@ -52,6 +54,7 @@ class BlenderBridge:
             self.blender_bin,
             "--background",
             "--factory-startup",
+            "--enable-autoexec" if self.allow_autoexec else "--disable-autoexec",
             "--python",
             str(WORKER_ENTRYPOINT),
             "--python-exit-code",

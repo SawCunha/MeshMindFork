@@ -2,12 +2,12 @@
 
 > Geração automatizada de modelos 3D a partir de **texto ou imagem**, utilizando o **Blender 5.2 LTS** e seu motor, com interface **MCP (Model Context Protocol)** e pipeline focado em **Games / PC** (`games_pc`).
 
-![Status](https://img.shields.io/badge/status-fase%201%20em%20andamento-yellow)
+![Status](https://img.shields.io/badge/status-fase%201%20conclu%C3%ADda-brightgreen)
 ![License](https://img.shields.io/badge/license-Apache--2.0-green)
 ![Blender](https://img.shields.io/badge/Blender-5.2%20LTS-orange)
 ![MCP](https://img.shields.io/badge/interface-MCP-purple)
 
-> **Status do projeto:** **Fase 1 em andamento** — núcleo MCP, perfis (`games_pc`), módulo de segurança, `.provenance.json`, *Quality Gate*, inspeção GLB e worker headless do Blender 5.2 LTS implementados.
+> **Status do projeto:** **Fase 1 concluída** — núcleo MCP (`stdio`), perfil `games_pc`, segurança (`0600` + `HMAC-SHA256`, `--disable-autoexec`, `blender_exec_python` *opt-in*), `.provenance.json`, *Quality Gate* (`bmesh`/`trimesh`/`scipy`/`gltf-validator`), integração opcional **Sculta (`v0.6.0+`, MIT) → Blender**, *bake* Cycles/ORM, preview 4 vistas (`lit`/`clay`/`normals`/`culling_magenta`) e exportação `GLB`/`FBX` com verificação *round-trip*.
 
 ---
 
@@ -48,8 +48,8 @@ A especificação completa da arquitetura, regras de topologia/UV/PBR, contratos
 
 ## Roadmap
 
-- **Fase 1 — Núcleo MCP + Blender + Pipeline `games_pc`** *(em andamento)*
-- **Fase 2 — Adaptadores Neurais (`Pixal3D`, `TRELLIS.2`, `PartCrafter`, `TripoSR`), *Pixel Match* e *Prop Sheets***
+- **Fase 1 — Núcleo MCP + Blender + Pipeline `games_pc`** *(concluída)*
+- **Fase 2 — Adaptadores Neurais (`Pixal3D`, `TRELLIS.2`, `PartCrafter`, `TripoSR`, `UniRig`), *Pixel Match* e *Prop Sheets*** *(próxima etapa)*
 - **Fase 3 — Multi-Perfil (`web_ar`, `mobile`, `vr`, `print_3d`, `vfx`) e otimização avançada (KTX2, Meshopt/Draco)**
 
 ---

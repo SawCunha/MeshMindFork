@@ -305,6 +305,16 @@ class TestMcpServerAndBridge(unittest.TestCase):
         with self.assertRaises(SecurityError):
             bridge.run("blender_exec_python", {"code": "result = 1"})
 
+    def test_bridge_disables_autoexec_by_default(self) -> None:
+        bridge = BlenderBridge(blender_bin="/usr/bin/env")
+        args_default = bridge.build_command_args(Path("req.json"), Path("resp.json"))
+        self.assertIn("--disable-autoexec", args_default)
+        self.assertNotIn("--enable-autoexec", args_default)
+
+        bridge_trusted = BlenderBridge(blender_bin="/usr/bin/env", allow_autoexec=True)
+        args_trusted = bridge_trusted.build_command_args(Path("req.json"), Path("resp.json"))
+        self.assertIn("--enable-autoexec", args_trusted)
+
     def test_sculta_bridge_and_mcp_handoff(self) -> None:
         bridge_missing = ScultaBridge(command=[])
         self.assertFalse(bridge_missing.available)
@@ -426,6 +436,49 @@ class TestMcpServerAndBridge(unittest.TestCase):
                 {"blend_in": blend_path, "category": "prop_small", "glb_path": glb_path},
             )
             self.assertEqual(report["error_count"], 0, report["issues"])
+
+            # Verify Cycles PBR bake + ORM packing on real Blender 5.x
+            bake_dir = Path(tmp) / "maps"
+            baked = server.call_tool(
+                "bake_pbr_maps",
+                {
+                    "blend_in": blend_path,
+                    "low_object": "SM_Crate",
+                    "output_dir": str(bake_dir),
+                    "resolution": 64,
+                    "samples": 2,
+                },
+            )
+            for key in ("base_color", "normal", "ao", "roughness", "orm"):
+                self.assertTrue(Path(baked["baked_maps"][key]).is_file(), key)
+
+            # Verify headless preview rendering (lit + culling_magenta)
+            preview_dir = Path(tmp) / "previews"
+            prev_lit = server.call_tool(
+                "render_preview_views",
+                {
+                    "blend_in": blend_path,
+                    "output_dir": str(preview_dir),
+                    "mode": "lit",
+                    "angles_deg": [45],
+                    "resolution": [128, 128],
+                    "samples": 4,
+                },
+            )
+            self.assertTrue(Path(prev_lit["images"][0]).is_file())
+
+            prev_cull = server.call_tool(
+                "render_preview_views",
+                {
+                    "blend_in": blend_path,
+                    "output_dir": str(preview_dir),
+                    "mode": "culling_magenta",
+                    "angles_deg": [45],
+                    "resolution": [128, 128],
+                    "samples": 2,
+                },
+            )
+            self.assertTrue(Path(prev_cull["images"][0]).is_file())
 
 
 if __name__ == "__main__":

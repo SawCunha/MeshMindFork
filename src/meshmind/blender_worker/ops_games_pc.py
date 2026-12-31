@@ -12,7 +12,6 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import os
 from pathlib import Path
 from typing import Any
 
@@ -469,12 +468,20 @@ def op_bake_pbr_maps(params: dict[str, Any]) -> dict[str, Any]:
     scene.render.bake.use_selected_to_active = high_obj is not None
     scene.render.bake.cage_extrusion = cage_extrusion
     scene.render.bake.margin = int(params.get("edge_padding_px", 8))
+    if hasattr(scene.render.bake, "margin_type"):
+        scene.render.bake.margin_type = str(params.get("margin_type", "ADJACENT_FACES"))
 
     if not low_obj.data.materials:
         mat = bpy.data.materials.new(name=f"M_{low_obj.name}")
         low_obj.data.materials.append(mat)
     mat = low_obj.data.materials[0]
     nt = mat.node_tree
+    if next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None) is None:
+        bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+        out_node = next((n for n in nt.nodes if n.type == "OUTPUT_MATERIAL"), None) or nt.nodes.new(
+            "ShaderNodeOutputMaterial"
+        )
+        nt.links.new(bsdf.outputs["BSDF"], out_node.inputs["Surface"])
 
     outputs: dict[str, str] = {}
     bake_specs = [
@@ -526,12 +533,74 @@ def op_bake_pbr_maps(params: dict[str, Any]) -> dict[str, Any]:
     return {"baked_maps": outputs, "resolution": res}
 
 
+def _build_preview_override_material(mode: str) -> Any | None:
+    """Create a temporary material override for diagnostic preview modes."""
+    if mode == "lit":
+        return None
+    mat = bpy.data.materials.new(name=f"MeshMind_Preview_{mode}")
+    nt = mat.node_tree
+    nt.nodes.clear()
+    out_node = nt.nodes.new("ShaderNodeOutputMaterial")
+    if mode == "clay":
+        bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+        bsdf.inputs["Base Color"].default_value = (0.72, 0.72, 0.72, 1.0)
+        bsdf.inputs["Roughness"].default_value = 0.65
+        nt.links.new(bsdf.outputs["BSDF"], out_node.inputs["Surface"])
+    elif mode == "normals":
+        geom = nt.nodes.new("ShaderNodeNewGeometry")
+        vec_scale = nt.nodes.new("ShaderNodeVectorMath")
+        vec_scale.operation = "SCALE"
+        vec_scale.inputs["Scale"].default_value = 0.5
+        vec_add = nt.nodes.new("ShaderNodeVectorMath")
+        vec_add.operation = "ADD"
+        vec_add.inputs[1].default_value = (0.5, 0.5, 0.5)
+        emit = nt.nodes.new("ShaderNodeEmission")
+        nt.links.new(geom.outputs["Normal"], vec_scale.inputs[0])
+        nt.links.new(vec_scale.outputs["Vector"], vec_add.inputs[0])
+        nt.links.new(vec_add.outputs["Vector"], emit.inputs["Color"])
+        nt.links.new(emit.outputs["Emission"], out_node.inputs["Surface"])
+    elif mode == "culling_magenta":
+        geom = nt.nodes.new("ShaderNodeNewGeometry")
+        front = nt.nodes.new("ShaderNodeBsdfPrincipled")
+        front.inputs["Base Color"].default_value = (0.65, 0.68, 0.72, 1.0)
+        front.inputs["Roughness"].default_value = 0.7
+        back = nt.nodes.new("ShaderNodeEmission")
+        back.inputs["Color"].default_value = (1.0, 0.0, 1.0, 1.0)
+        back.inputs["Strength"].default_value = 1.5
+        mix = nt.nodes.new("ShaderNodeMixShader")
+        nt.links.new(geom.outputs["Backfacing"], mix.inputs["Fac"])
+        nt.links.new(front.outputs["BSDF"], mix.inputs[1])
+        nt.links.new(back.outputs["Emission"], mix.inputs[2])
+        nt.links.new(mix.outputs["Shader"], out_node.inputs["Surface"])
+    else:
+        bpy.data.materials.remove(mat)
+        raise ValueError(f"Unsupported preview mode: {mode}")
+    return mat
+
+
+def _scene_bounds(meshes: list[Any]) -> tuple[Vector, float]:
+    if not meshes:
+        return Vector((0.0, 0.0, 0.5)), 1.5
+    mins = []
+    maxs = []
+    for obj in meshes:
+        bmin, bmax = _world_bbox(obj)
+        mins.append(bmin)
+        maxs.append(bmax)
+    gmin = Vector((min(v.x for v in mins), min(v.y for v in mins), min(v.z for v in mins)))
+    gmax = Vector((max(v.x for v in maxs), max(v.y for v in maxs), max(v.z for v in maxs)))
+    center = (gmin + gmax) * 0.5
+    radius = max(0.25, (gmax - gmin).length * 0.5)
+    return center, radius
+
+
 def op_render_preview_views(params: dict[str, Any]) -> dict[str, Any]:
     _load_or_reset_blend(params.get("blend_in"))
     out_dir = Path(params["output_dir"])
     out_dir.mkdir(parents=True, exist_ok=True)
     angles = [int(a) for a in params.get("angles_deg", [45, 135, 225, 315])]
-    res_x, res_y = params.get("resolution", [1024, 1024])
+    mode = str(params.get("mode", "lit")).lower()
+    res_x, res_y = params.get("resolution", [512, 512])
     scene = bpy.context.scene
     scene.render.engine = "CYCLES"
     scene.cycles.device = "CPU"
@@ -539,25 +608,59 @@ def op_render_preview_views(params: dict[str, Any]) -> dict[str, Any]:
     scene.render.resolution_x = int(res_x)
     scene.render.resolution_y = int(res_y)
     scene.render.image_settings.file_format = "PNG"
+    if hasattr(scene.view_settings, "view_transform"):
+        scene.view_settings.view_transform = "Standard" if mode in {"normals", "culling_magenta"} else "AgX"
+
+    meshes = _get_mesh_objects()
+    target, radius = _scene_bounds(meshes)
+    distance = float(params.get("distance", radius * 3.2))
+
+    # Add a neutral studio key light if the scene has no lights.
+    if not any(obj.type == "LIGHT" for obj in bpy.data.objects):
+        light_data = bpy.data.lights.new(name="MeshMind_KeyLight", type="AREA")
+        light_data.energy = max(50.0, radius * radius * 120.0)
+        light_data.size = radius * 2.5
+        light_obj = bpy.data.objects.new(name="MeshMind_KeyLight", object_data=light_data)
+        light_obj.location = target + Vector((radius * 2.5, -radius * 2.2, radius * 3.0))
+        direction = target - light_obj.location
+        light_obj.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
+        bpy.context.collection.objects.link(light_obj)
+
+    if scene.world is None:
+        scene.world = bpy.data.worlds.new("MeshMind_World")
+    if scene.world.node_tree:
+        bg = next((n for n in scene.world.node_tree.nodes if n.type == "BACKGROUND"), None)
+        if bg:
+            bg.inputs["Color"].default_value = (0.14, 0.15, 0.18, 1.0)
+            bg.inputs["Strength"].default_value = 0.8
+
+    override_mat = _build_preview_override_material(mode)
+    if override_mat is not None:
+        bpy.context.view_layer.material_override = override_mat
 
     cam_data = bpy.data.cameras.new(name="MeshMind_PreviewCam")
     cam_obj = bpy.data.objects.new(name="MeshMind_PreviewCam", object_data=cam_data)
     bpy.context.collection.objects.link(cam_obj)
     scene.camera = cam_obj
 
-    target = Vector((0.0, 0.0, 0.5))
-    distance = float(params.get("distance", 3.5))
     rendered = []
-    for angle in angles:
-        rad = math.radians(angle)
-        cam_obj.location = Vector((math.cos(rad) * distance, math.sin(rad) * distance, distance * 0.55))
-        direction = target - cam_obj.location
-        cam_obj.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
-        out_path = out_dir / f"preview_{angle:03d}.png"
-        scene.render.filepath = str(out_path)
-        bpy.ops.render.render(write_still=True)
-        rendered.append(str(out_path))
-    return {"images": rendered, "angles_deg": angles}
+    try:
+        for angle in angles:
+            rad = math.radians(angle)
+            cam_obj.location = target + Vector(
+                (math.cos(rad) * distance, math.sin(rad) * distance, distance * 0.55)
+            )
+            direction = target - cam_obj.location
+            cam_obj.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
+            out_path = out_dir / f"preview_{mode}_{angle:03d}.png"
+            scene.render.filepath = str(out_path)
+            bpy.ops.render.render(write_still=True)
+            rendered.append(str(out_path))
+    finally:
+        if override_mat is not None:
+            bpy.context.view_layer.material_override = None
+            bpy.data.materials.remove(override_mat)
+    return {"images": rendered, "angles_deg": angles, "mode": mode}
 
 
 def op_asset_export(params: dict[str, Any]) -> dict[str, Any]:
@@ -565,12 +668,21 @@ def op_asset_export(params: dict[str, Any]) -> dict[str, Any]:
     out_path = Path(params["output_path"])
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fmt = str(params.get("format", out_path.suffix.lstrip(".") or "glb")).lower()
+    warnings: list[str] = []
     if fmt == "glb":
+        apply_modifiers = bool(params.get("apply_modifiers", True))
+        has_shape_keys = any(
+            obj.type == "MESH" and obj.data.shape_keys and len(obj.data.shape_keys.key_blocks) > 0
+            for obj in bpy.data.objects
+        )
+        if apply_modifiers and has_shape_keys:
+            apply_modifiers = False
+            warnings.append("Disabled export_apply because scene contains Shape Keys.")
         bpy.ops.export_scene.gltf(
             filepath=str(out_path),
             export_format="GLB",
             export_yup=bool(params.get("y_up", True)),
-            export_apply=bool(params.get("apply_modifiers", True)),
+            export_apply=apply_modifiers,
         )
     elif fmt == "fbx":
         bpy.ops.export_scene.fbx(
@@ -582,7 +694,12 @@ def op_asset_export(params: dict[str, Any]) -> dict[str, Any]:
         )
     else:
         raise ValueError(f"Unsupported export format: {fmt}")
-    return {"exported_path": str(out_path), "format": fmt, "size_bytes": out_path.stat().st_size}
+    return {
+        "exported_path": str(out_path),
+        "format": fmt,
+        "size_bytes": out_path.stat().st_size,
+        "warnings": warnings,
+    }
 
 
 def op_blender_exec_python(params: dict[str, Any]) -> dict[str, Any]:

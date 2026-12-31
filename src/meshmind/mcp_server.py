@@ -331,9 +331,14 @@ class MeshMindMCPServer:
         self._register(
             _tool_spec(
                 "render_preview_views",
-                "Render 4 canonical preview angles (45, 135, 225, 315 deg) for visual review.",
+                "Render 4 canonical preview angles (45, 135, 225, 315 deg) in lit, clay, normals, or culling_magenta mode.",
                 {
                     "output_dir": {"type": "string"},
+                    "mode": {
+                        "type": "string",
+                        "enum": ["lit", "clay", "normals", "culling_magenta"],
+                        "default": "lit",
+                    },
                     "angles_deg": {"type": "array", "items": {"type": "integer"}},
                     "resolution": {"type": "array", "items": {"type": "integer"}},
                     "samples": {"type": "integer", "default": 16},
