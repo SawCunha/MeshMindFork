@@ -25,7 +25,7 @@ from meshmind.profiles import list_profiles, load_profile
 from meshmind.provenance import is_commercial_safe, write_provenance_for_asset
 from meshmind.quality_gate import validate_scene_report
 from meshmind.sculta_bridge import MINIMUM_RECOMMENDED_VERSION, ScultaBridge
-from meshmind.security import ExecutionPolicy, SecurityError
+from meshmind.security import ExecutionPolicy
 
 # Commands whose only result is a changed scene.
 SCENE_EDITS = {
@@ -920,12 +920,38 @@ class MeshMindMCPServer:
         return handler(dict(arguments or {}))
 
     def handle_jsonrpc(self, message: dict[str, Any]) -> dict[str, Any] | None:
+        if not isinstance(message, dict):
+            return None
+
         method = message.get("method")
         msg_id = message.get("id")
-        params = message.get("params") or {}
+        has_valid_id = (
+            "id" in message
+            and msg_id is not None
+            and isinstance(msg_id, (str, int))
+            and not isinstance(msg_id, bool)
+        )
 
-        if method == "notifications/initialized":
+        # JSON-RPC 2.0 §4.1 & MCP specification: notifications carry no `id` (or use the
+        # `notifications/*` namespace) and MUST NOT receive any response. Replying with
+        # `{"id": null, ...}` causes strict MCP clients (e.g. Antigravity Go client) to
+        # close the connection with `invalid request`.
+        if not has_valid_id:
             return None
+        if isinstance(method, str) and method.startswith("notifications/"):
+            return None
+        if not isinstance(method, str) or not method:
+            if "result" in message or "error" in message:
+                return None
+            return {
+                "jsonrpc": "2.0",
+                "id": msg_id,
+                "error": {"code": -32600, "message": "Invalid Request: missing method"},
+            }
+
+        raw_params = message.get("params")
+        params = raw_params if isinstance(raw_params, dict) else {}
+
         if method == "ping":
             return {"jsonrpc": "2.0", "id": msg_id, "result": {}}
         if method == "initialize":
@@ -946,7 +972,8 @@ class MeshMindMCPServer:
             }
         if method == "tools/call":
             tool_name = str(params.get("name", ""))
-            tool_args = params.get("arguments") or {}
+            raw_args = params.get("arguments")
+            tool_args = raw_args if isinstance(raw_args, dict) else {}
             try:
                 output = self.call_tool(tool_name, tool_args)
                 return {
@@ -957,7 +984,9 @@ class MeshMindMCPServer:
                         "isError": False,
                     },
                 }
-            except (KeyError, SecurityError, Exception) as exc:
+            except Exception as exc:
+                # Intentional MCP protocol boundary: convert tool failures into a structured
+                # ToolResult (`isError: True`) so the stdio server stays alive.
                 return {
                     "jsonrpc": "2.0",
                     "id": msg_id,
@@ -987,6 +1016,15 @@ class MeshMindMCPServer:
                 }
                 stdout.write(json.dumps(resp) + "\n")
                 stdout.flush()
+                continue
+            if isinstance(msg, list):
+                batch_resp = [
+                    r for item in msg if isinstance(item, dict)
+                    if (r := self.handle_jsonrpc(item)) is not None
+                ]
+                if batch_resp:
+                    stdout.write(json.dumps(batch_resp) + "\n")
+                    stdout.flush()
                 continue
             resp = self.handle_jsonrpc(msg)
             if resp is not None:

@@ -306,6 +306,38 @@ class TestMcpServerAndBridge(unittest.TestCase):
         payload = json.loads(call_resp["result"]["content"][0]["text"])
         self.assertIn("games_pc", payload["profiles"])
 
+    def test_mcp_notifications_never_emit_responses(self) -> None:
+        import io
+
+        server = MeshMindMCPServer()
+        for notification in (
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            {"jsonrpc": "2.0", "method": "notifications/roots/list_changed"},
+            {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}},
+            {"jsonrpc": "2.0", "id": None, "method": "notifications/roots/list_changed"},
+            {"jsonrpc": "2.0", "method": "custom/event"},
+        ):
+            self.assertIsNone(server.handle_jsonrpc(notification), str(notification))
+
+        # Unknown request *with* a valid id still returns -32601 with that exact id.
+        unknown = server.handle_jsonrpc({"jsonrpc": "2.0", "id": "req-42", "method": "roots/list"})
+        self.assertIsNotNone(unknown)
+        self.assertEqual(unknown["id"], "req-42")
+        self.assertEqual(unknown["error"]["code"], -32601)
+
+        # End-to-end stdio stream: notifications produce zero lines on stdout.
+        frames = [
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize"},
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            {"jsonrpc": "2.0", "method": "notifications/roots/list_changed"},
+            {"jsonrpc": "2.0", "id": 2, "method": "ping"},
+        ]
+        stdin = io.StringIO("\n".join(json.dumps(f) for f in frames) + "\n")
+        stdout = io.StringIO()
+        server.serve_stdio(stdin=stdin, stdout=stdout)
+        lines = [json.loads(line) for line in stdout.getvalue().splitlines() if line.strip()]
+        self.assertEqual([msg["id"] for msg in lines], [1, 2])
+
     def test_bridge_blocks_exec_python_by_default(self) -> None:
         bridge = BlenderBridge()
         with self.assertRaises(SecurityError):
