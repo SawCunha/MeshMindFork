@@ -7,10 +7,12 @@ import json
 import sys
 from pathlib import Path
 
+from meshmind import __version__
 from meshmind.blender_bridge import find_blender_executable
-from meshmind.gltf_check import inspect_glb
+from meshmind.gltf_check import find_gltf_validator, inspect_glb
 from meshmind.mcp_server import MeshMindMCPServer
 from meshmind.profiles import list_profiles, load_profile
+from meshmind.sculta_bridge import find_sculta_command
 from meshmind.security import DEFAULT_TOKEN_FILE, ExecutionPolicy, write_token_file
 
 
@@ -50,7 +52,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "serve":
-        policy = ExecutionPolicy(allow_exec_python=bool(args.allow_exec_python))
+        policy = ExecutionPolicy.from_env()
+        policy.allow_exec_python = policy.allow_exec_python or bool(args.allow_exec_python)
         server = MeshMindMCPServer(policy=policy)
         server.serve_stdio()
         return 0
@@ -65,10 +68,14 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "doctor":
         blender_bin = find_blender_executable()
+        validator = find_gltf_validator()
         status = {
+            "meshmind_version": __version__,
             "python_version": sys.version.split()[0],
             "blender_available": blender_bin is not None,
             "blender_bin": blender_bin,
+            "sculta_command": find_sculta_command(),
+            "gltf_validator": validator[-1] if validator else None,
             "profiles": list_profiles(),
         }
         print(json.dumps(status, indent=2))

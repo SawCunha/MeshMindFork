@@ -18,6 +18,37 @@ from meshmind.quality_gate import validate_scene_report
 from meshmind.sculta_bridge import MINIMUM_RECOMMENDED_VERSION, ScultaBridge
 from meshmind.security import ExecutionPolicy, SecurityError
 
+# Commands whose only result is a changed scene.
+SCENE_EDITS = {
+    "mesh_create_primitive",
+    "mesh_apply_modifier",
+    "mesh_join",
+    "material_assign_pbr",
+    "mesh_repair",
+    "mesh_retopo",
+    "mesh_generate_lods",
+    "asset_normalize_transforms",
+    "uv_unwrap_and_pack",
+    "scene_import_mesh",
+    "bake_pbr_maps",
+}
+
+PIVOT_SCHEMA = {
+    "type": "string",
+    "enum": ["bottom_center", "center", "none"],
+    "default": "bottom_center",
+}
+SCOPE_SCHEMA = {
+    "type": "string",
+    "enum": ["asset", "parts", "each"],
+    "default": "asset",
+    "description": (
+        "asset: parts keep their places and share one pivot. "
+        "parts: same places, but each part keeps its own pivot (doors, drawers). "
+        "each: every part goes to the origin by itself."
+    ),
+}
+
 MCP_PROTOCOL_VERSION = "2024-11-05"
 
 
@@ -80,6 +111,7 @@ class MeshMindMCPServer:
                 "Check whether the isolated Blender 5.2 LTS headless worker is available.",
             ),
             lambda _args: {
+                "meshmind_version": __version__,
                 "available": self.bridge.available,
                 "blender_bin": self.bridge.blender_bin,
                 "exec_python_enabled": self.policy.allow_exec_python,
@@ -98,6 +130,23 @@ class MeshMindMCPServer:
         )
         self._register(
             _tool_spec(
+                "sculta_preview",
+                "Render a Sculta script in seconds, without Blender: a four-view PNG with every part, and "
+                "optionally a dimensioned three-view SVG. Use it to show the shape to the user and get "
+                "approval before UV, bake and export.",
+                {
+                    "script_path": {"type": "string"},
+                    "preview_out": {"type": "string", "description": "PNG to write."},
+                    "drawing_out": {"type": "string", "description": "Optional SVG with measures."},
+                    "size": {"type": "integer", "default": 1024},
+                    "strict": {"type": "boolean", "default": True},
+                },
+                required=["script_path", "preview_out"],
+            ),
+            self._handle_sculta_preview,
+        )
+        self._register(
+            _tool_spec(
                 "sculta_prototype_to_blender",
                 "Generate a strict watertight base mesh (.glb) with Sculta (MIT) and import/normalize it into Blender for finishing.",
                 {
@@ -105,8 +154,14 @@ class MeshMindMCPServer:
                     "glb_out": {"type": "string"},
                     "blend_out": {"type": "string"},
                     "strict": {"type": "boolean", "default": True},
+                    "scene": {
+                        "type": "boolean",
+                        "default": True,
+                        "description": "Export every named part. False exports only the last one changed.",
+                    },
                     "normalize_on_import": {"type": "boolean", "default": True},
-                    "pivot": {"type": "string", "default": "bottom_center"},
+                    "pivot": PIVOT_SCHEMA,
+                    "scope": SCOPE_SCHEMA,
                 },
                 required=["script_path", "glb_out", "blend_out"],
             ),
@@ -136,6 +191,9 @@ class MeshMindMCPServer:
                 "Import a raw mesh (.glb, .gltf, .obj, .fbx, .stl) into the pipeline scene.",
                 {
                     "path": {"type": "string"},
+                    "normalize_on_import": {"type": "boolean", "default": False},
+                    "pivot": PIVOT_SCHEMA,
+                    "scope": SCOPE_SCHEMA,
                     "blend_in": {"type": "string"},
                     "blend_out": {"type": "string"},
                 },
@@ -151,6 +209,14 @@ class MeshMindMCPServer:
                     "primitive": {"type": "string", "default": "cube"},
                     "name": {"type": "string"},
                     "size": {"type": "number", "default": 1.0},
+                    "dimensions": {
+                        "type": "array",
+                        "items": {"type": "number"},
+                        "description": "Final [x, y, z] in meters, e.g. [0.9, 0.04, 2.1]. Overrides size.",
+                    },
+                    "segments": {"type": "integer", "default": 24},
+                    "rings": {"type": "integer", "default": 16},
+                    "depth": {"type": "number", "description": "Height of a cylinder or cone."},
                     "location": {"type": "array", "items": {"type": "number"}},
                     "blend_in": {"type": "string"},
                     "blend_out": {"type": "string"},
@@ -161,12 +227,20 @@ class MeshMindMCPServer:
         self._register(
             _tool_spec(
                 "mesh_apply_modifier",
-                "Add and optionally apply a Blender modifier (BEVEL, BOOLEAN, SOLIDIFY, etc.).",
+                "Add and optionally apply a Blender modifier (BEVEL, BOOLEAN, SOLIDIFY, etc.). "
+                "Objects in settings are given by name, e.g. {\"object\": \"SM_Cutter\", \"operation\": \"DIFFERENCE\"}. "
+                "An unknown setting is an error.",
                 {
                     "object_name": {"type": "string"},
                     "modifier_type": {"type": "string"},
                     "settings": {"type": "object"},
                     "apply": {"type": "boolean", "default": True},
+                    "name": {"type": "string"},
+                    "remove_operand": {
+                        "type": "boolean",
+                        "default": True,
+                        "description": "After an applied BOOLEAN, delete the other mesh from the scene.",
+                    },
                     "blend_in": {"type": "string"},
                     "blend_out": {"type": "string"},
                 },
@@ -177,19 +251,41 @@ class MeshMindMCPServer:
         self._register(
             _tool_spec(
                 "material_assign_pbr",
-                "Create/assign a Principled BSDF material following games_pc Metallic-Roughness.",
+                "Create, edit or assign a Principled BSDF material. A material the object already uses is "
+                "edited in place; a new one goes to `slot`.",
                 {
                     "object_name": {"type": "string"},
                     "material_name": {"type": "string"},
                     "base_color": {"type": "array", "items": {"type": "number"}},
                     "metallic": {"type": "number"},
                     "roughness": {"type": "number"},
+                    "slot": {"type": "integer", "default": 0},
                     "blend_in": {"type": "string"},
                     "blend_out": {"type": "string"},
                 },
                 required=["object_name"],
             ),
             lambda args: self._run_worker("material_assign_pbr", args),
+        )
+
+        self._register(
+            _tool_spec(
+                "mesh_join",
+                "Join parts into one named object, keeping their materials, so they share one UV atlas "
+                "and one bake. With a single object it just renames it. Parts that move stay separate.",
+                {
+                    "name": {"type": "string", "description": "Final name, e.g. SM_CoffeeTable."},
+                    "object_names": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Default: every mesh of the scene.",
+                    },
+                    "blend_in": {"type": "string"},
+                    "blend_out": {"type": "string"},
+                },
+                required=["name"],
+            ),
+            lambda args: self._run_worker("mesh_join", args),
         )
 
         # Repair, retopo, LODs, normalization
@@ -227,7 +323,8 @@ class MeshMindMCPServer:
         self._register(
             _tool_spec(
                 "mesh_generate_lods",
-                "Generate LOD chain (e.g. [1.0, 0.5, 0.25]) for a mesh object.",
+                "Create <name>_LOD0, _LOD1, ... (e.g. ratios [1.0, 0.5, 0.25]). Run it after UV and bake: "
+                "the levels copy the UVs and the material.",
                 {
                     "object_name": {"type": "string"},
                     "ratios": {"type": "array", "items": {"type": "number"}},
@@ -241,10 +338,12 @@ class MeshMindMCPServer:
         self._register(
             _tool_spec(
                 "asset_normalize_transforms",
-                "Apply rotation/scale and move pivot (default: bottom_center at Z=0).",
+                "Apply rotation/scale and move the pivot (default: base of the whole asset at Z=0), keeping "
+                "the parts of an assembly in place.",
                 {
                     "object_names": {"type": "array", "items": {"type": "string"}},
-                    "pivot": {"type": "string", "default": "bottom_center"},
+                    "pivot": PIVOT_SCHEMA,
+                    "scope": SCOPE_SCHEMA,
                     "blend_in": {"type": "string"},
                     "blend_out": {"type": "string"},
                 },
@@ -270,7 +369,9 @@ class MeshMindMCPServer:
         self._register(
             _tool_spec(
                 "bake_pbr_maps",
-                "Bake PBR maps (BC, N, AO, R) in Cycles and pack ORM (R=AO, G=Rough, B=Metal).",
+                "Bake BC, N, AO, R and M in Cycles, pack ORM (R=AO, G=Rough, B=Metal) and replace the "
+                "materials of the object with one that uses the maps, ready for GLB. Covers every material "
+                "slot. Needs UVs. The slowest step: about minutes at 2048.",
                 {
                     "low_object": {"type": "string"},
                     "high_object": {"type": "string"},
@@ -278,6 +379,14 @@ class MeshMindMCPServer:
                     "resolution": {"type": "integer", "default": 1024},
                     "cage_extrusion": {"type": "number", "default": 0.05},
                     "samples": {"type": "integer", "default": 16},
+                    "edge_padding_px": {"type": "integer", "description": "Default: resolution / 128."},
+                    "margin_type": {
+                        "type": "string",
+                        "enum": ["ADJACENT_FACES", "EXTEND"],
+                        "default": "ADJACENT_FACES",
+                    },
+                    "link_textures": {"type": "boolean", "default": True},
+                    "material_name": {"type": "string"},
                     "blend_in": {"type": "string"},
                     "blend_out": {"type": "string"},
                 },
@@ -290,7 +399,8 @@ class MeshMindMCPServer:
         self._register(
             _tool_spec(
                 "asset_validate",
-                "Run automated Quality Gate against a profile (games_pc) and optional GLB file.",
+                "Run the Quality Gate on a .blend (or scene_data) and, with glb_path, on the exported file. "
+                "metrics.checks_not_run names what was not checked: report it with the result.",
                 {
                     "blend_in": {"type": "string"},
                     "scene_data": {"type": "object"},
@@ -331,7 +441,8 @@ class MeshMindMCPServer:
         self._register(
             _tool_spec(
                 "render_preview_views",
-                "Render 4 canonical preview angles (45, 135, 225, 315 deg) in lit, clay, normals, or culling_magenta mode.",
+                "Render 4 canonical preview angles (45, 135, 225, 315 deg) in lit, clay, normals, or "
+                "culling_magenta mode, plus one contact sheet with all of them to show the user.",
                 {
                     "output_dir": {"type": "string"},
                     "mode": {
@@ -341,6 +452,7 @@ class MeshMindMCPServer:
                     },
                     "angles_deg": {"type": "array", "items": {"type": "integer"}},
                     "resolution": {"type": "array", "items": {"type": "integer"}},
+                    "distance": {"type": "number", "description": "Camera distance in meters."},
                     "samples": {"type": "integer", "default": 16},
                     "blend_in": {"type": "string"},
                 },
@@ -362,6 +474,24 @@ class MeshMindMCPServer:
                     "write_provenance": {"type": "boolean", "default": True},
                     "roundtrip_verify": {"type": "boolean", "default": True},
                     "seed": {"type": "integer"},
+                    "lods": {
+                        "type": "string",
+                        "enum": ["auto", "all", "lod0"],
+                        "default": "auto",
+                        "description": "auto: every level in FBX, LOD0 only in GLB (glTF has no LOD switch).",
+                    },
+                    "license_id": {
+                        "type": "string",
+                        "description": (
+                            "SPDX id that covers every source, e.g. CC0-1.0. Without it an asset with "
+                            "imported meshes is recorded as not cleared for commercial use."
+                        ),
+                    },
+                    "backend": {"type": "string", "default": "procedural_blender"},
+                    "backend_version": {"type": "string"},
+                    "upstream_generator": {"type": "string"},
+                    "upstream_version": {"type": "string"},
+                    "upstream_script_sha256": {"type": "string"},
                     "blend_in": {"type": "string"},
                 },
                 required=["output_path"],
@@ -388,11 +518,17 @@ class MeshMindMCPServer:
         result = self.bridge.run(command, args)
         if not result.ok:
             raise RuntimeError(result.error or f"Blender worker command '{command}' failed.")
+        if command in SCENE_EDITS and not args.get("blend_out"):
+            result.data.setdefault("warnings", []).append(
+                "Nothing was saved: pass blend_out to keep this change."
+            )
         return result.data
 
     def _handle_asset_validate(self, args: dict[str, Any]) -> dict[str, Any]:
         profile = load_profile(str(args.get("profile", "games_pc")))
         scene_data = args.get("scene_data")
+        if scene_data is None and not args.get("blend_in"):
+            raise ValueError("asset_validate needs blend_in (or scene_data).")
         if scene_data is None:
             scene_data = self._run_worker("scene_inspect", {"blend_in": args.get("blend_in")})
         glb_path = Path(args["glb_path"]) if args.get("glb_path") else None
@@ -449,6 +585,24 @@ class MeshMindMCPServer:
                 "total_triangles": total_tris,
             }
 
+    def _handle_sculta_preview(self, args: dict[str, Any]) -> dict[str, Any]:
+        res = self.sculta.eval_script(
+            Path(args["script_path"]),
+            None,
+            strict=bool(args.get("strict", True)),
+            preview_path=Path(args["preview_out"]),
+            drawing_path=Path(args["drawing_out"]) if args.get("drawing_out") else None,
+            size=int(args.get("size", 1024)),
+        )
+        if not res.ok:
+            raise RuntimeError(res.error or "Sculta preview failed.")
+        return {
+            "preview": res.preview_path,
+            "drawing": res.drawing_path,
+            "report": res.stdout.strip(),
+            "warnings": res.warnings,
+        }
+
     def _handle_sculta_prototype_to_blender(self, args: dict[str, Any]) -> dict[str, Any]:
         script_path = Path(args["script_path"])
         glb_out = Path(args["glb_out"])
@@ -457,6 +611,7 @@ class MeshMindMCPServer:
             script_path,
             glb_out,
             strict=bool(args.get("strict", True)),
+            scene=bool(args.get("scene", True)),
         )
         if not res.ok or not res.output_path:
             raise RuntimeError(res.error or "Sculta prototype generation failed.")
@@ -467,6 +622,8 @@ class MeshMindMCPServer:
                 "blend_out": str(blend_out),
                 "normalize_on_import": bool(args.get("normalize_on_import", True)),
                 "pivot": str(args.get("pivot", "bottom_center")),
+                "scope": str(args.get("scope", "asset")),
+                "source_kind": "sculta",
             },
         )
         return {
@@ -474,6 +631,7 @@ class MeshMindMCPServer:
             "script_sha256": res.script_sha256,
             "blend_out": str(blend_out),
             "imported_objects": imp_data.get("imported_objects", []),
+            "warnings": [*res.warnings, *imp_data.get("warnings", [])],
         }
 
     def _handle_asset_export(self, args: dict[str, Any]) -> dict[str, Any]:
@@ -481,19 +639,28 @@ class MeshMindMCPServer:
         exported_path = Path(export_data["exported_path"])
         if args.get("roundtrip_verify", True):
             rt = self._verify_roundtrip(exported_path)
+            expected = export_data.get("exported_meshes")
+            if rt.get("ok") and expected is not None and rt["mesh_count"] != len(expected):
+                rt = {**rt, "ok": False, "error": f"expected {len(expected)} mesh(es): {rt}"}
             export_data["roundtrip"] = rt
             if not rt.get("ok", False):
                 raise RuntimeError(
                     f"Round-trip verification failed for {exported_path}: {rt.get('error', rt)}"
                 )
         if args.get("write_provenance", True):
+            sources = export_data.get("sources", [])
+            external = [s for s in sources if s.get("kind") == "external"]
+            # Nobody but the user knows the license of a file that came from outside.
+            default_license = "unknown" if external else "procedural-blender"
+            default_version = f"blender-{export_data.get('blender_version', 'unknown')}"
             sidecar = write_provenance_for_asset(
                 exported_path,
                 profile=str(args.get("profile", "games_pc")),
                 category=str(args.get("category", "prop_medium")),
                 backend=str(args.get("backend", "procedural_blender")),
-                backend_version=str(args.get("backend_version", "blender-5.2-lts")),
-                license_id=str(args.get("license_id", "procedural-blender")),
+                backend_version=str(args.get("backend_version", default_version)),
+                license_id=str(args.get("license_id", default_license)),
+                sources=sources,
                 seed=args.get("seed"),
                 upstream_generator=args.get("upstream_generator"),
                 upstream_version=args.get("upstream_version"),

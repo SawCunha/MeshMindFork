@@ -321,13 +321,15 @@ class TestMcpServerAndBridge(unittest.TestCase):
 
         bridge_cmd = ScultaBridge(command=["sculta"])
         args = bridge_cmd.build_eval_args(Path("base.sculta"), Path("base.glb"), strict=True)
-        self.assertEqual(args, ["sculta", "eval", "--strict", "--out", "base.glb", "base.sculta"])
+        self.assertEqual(
+            args, ["sculta", "eval", "--strict", "--scene", "--out", "base.glb", "base.sculta"]
+        )
 
         class FakeSculta:
             available = True
             command = ["sculta"]
 
-            def eval_script(self, script_path: Path, output_path: Path, *, strict: bool = True) -> ScultaResult:
+            def eval_script(self, script_path: Path, output_path: Path, **_options: object) -> ScultaResult:
                 output_path.write_bytes(_make_minimal_glb({"asset": {"version": "2.0"}}))
                 return ScultaResult(
                     ok=True,

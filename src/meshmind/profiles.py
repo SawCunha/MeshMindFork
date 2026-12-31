@@ -13,11 +13,11 @@ class ProfileError(ValueError):
 
 
 def default_profiles_dir() -> Path:
-    """Locate the repository's `profiles/` directory."""
+    """Locate `profiles/`: inside the installed package, or at the repository root."""
     here = Path(__file__).resolve()
     for parent in here.parents:
         candidate = parent / "profiles"
-        if candidate.is_dir():
+        if (candidate / "games_pc.json").is_file():
             return candidate
     return Path.cwd() / "profiles"
 

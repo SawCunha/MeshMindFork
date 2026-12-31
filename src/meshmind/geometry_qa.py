@@ -76,13 +76,29 @@ def _bbox_gap_distance(min_a: list[float], max_a: list[float], min_b: list[float
     return sq ** 0.5
 
 
+def _reachable_from_main(bounds: list[tuple[list[float], list[float]]], gap: float) -> set[int]:
+    """Components that touch the main one, directly or through others (knob -> leg -> top)."""
+    reached = {0}
+    frontier = [0]
+    while frontier:
+        current = frontier.pop()
+        for idx in range(len(bounds)):
+            if idx not in reached and _bbox_gap_distance(*bounds[current], *bounds[idx]) < gap:
+                reached.add(idx)
+                frontier.append(idx)
+    return reached
+
+
 def _split_components(mesh: Any) -> list[Any]:
     """Split a Trimesh into connected face components with a pure-Python fallback."""
     # Weld vertices shared across UV/normal seams (common in exported GLB cubes)
     # so hard edges are not misclassified as disconnected floaters.
     welded = mesh.copy()
     if hasattr(welded, "merge_vertices"):
-        welded.merge_vertices()
+        try:
+            welded.merge_vertices(merge_tex=True, merge_norm=True)
+        except TypeError:
+            welded.merge_vertices()
     try:
         return list(welded.split(only_watertight=False))
     except ImportError:
@@ -143,13 +159,17 @@ def detect_floaters(
     main_bmin = [float(v) for v in main.bounds[0]]
     main_bmax = [float(v) for v in main.bounds[1]]
 
+    all_bounds = [
+        ([float(v) for v in p.bounds[0]], [float(v) for v in p.bounds[1]]) for p in parts_sorted
+    ]
+    reached = _reachable_from_main(all_bounds, min_gap_m)
+
     infos: list[ComponentInfo] = []
     floater_count = 0
     for idx, part in enumerate(parts_sorted):
-        bmin = [float(v) for v in part.bounds[0]]
-        bmax = [float(v) for v in part.bounds[1]]
+        bmin, bmax = all_bounds[idx]
         dist = 0.0 if idx == 0 else _bbox_gap_distance(bmin, bmax, main_bmin, main_bmax)
-        if idx > 0 and dist >= min_gap_m and (len(part.faces) / main_faces) <= min_floater_ratio:
+        if idx not in reached and (len(part.faces) / main_faces) <= min_floater_ratio:
             floater_count += 1
         infos.append(
             ComponentInfo(

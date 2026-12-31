@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import functools
 import json
+import os
 import shutil
 import struct
 import subprocess
@@ -78,18 +80,58 @@ def read_glb_json(path: Path) -> tuple[int, int, dict[str, Any]]:
     return version, length, json.loads(raw_json)
 
 
-def run_gltf_validator(path: Path, timeout_seconds: int = 60) -> dict[str, Any] | None:
-    """Invoke external `gltf-validator` CLI if installed; otherwise return None."""
+# The npm package `gltf-validator` is a library without a command, so it runs through node.
+_NODE_VALIDATOR = (
+    "const v=require(process.argv[1]),b=require('fs').readFileSync(process.argv[2]);"
+    "v.validateBytes(new Uint8Array(b)).then(r=>console.log(JSON.stringify(r)))"
+    ".catch(e=>{console.error(e);process.exit(1)})"
+)
+
+
+@functools.lru_cache(maxsize=1)
+def find_gltf_validator() -> tuple[str, ...] | None:
+    """Command prefix that validates a GLB: Khronos binary, or node with the npm package.
+
+    MESHMIND_GLTF_VALIDATOR may point to the folder of the npm package.
+    """
     exe = shutil.which("gltf-validator")
-    if not exe:
+    if exe:
+        return (exe, "-o", "-t")
+    node = shutil.which("node")
+    if not node:
         return None
-    proc = subprocess.run(
-        [exe, "-o", "-t", str(path)],
-        capture_output=True,
-        text=True,
-        timeout=timeout_seconds,
-        check=False,
-    )
+    folders = [os.environ.get("MESHMIND_GLTF_VALIDATOR", "")]
+    npm = shutil.which("npm")
+    if npm and not folders[0]:
+        try:
+            root = subprocess.run(
+                [npm, "root", "-g"], capture_output=True, text=True, timeout=20, check=False
+            )
+            folders.append(str(Path(root.stdout.strip()) / "gltf-validator"))
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    for folder in folders:
+        if folder and (Path(folder) / "package.json").is_file():
+            return (node, "-e", _NODE_VALIDATOR, str(Path(folder).resolve()))
+    return None
+
+
+def run_gltf_validator(path: Path, timeout_seconds: int = 60) -> dict[str, Any] | None:
+    """Validate with the Khronos validator if it is installed; otherwise return None."""
+    command = find_gltf_validator()
+    if not command:
+        return None
+    try:
+        proc = subprocess.run(
+            [*command, str(path)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=timeout_seconds,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
     if not proc.stdout.strip():
         return None
     try:

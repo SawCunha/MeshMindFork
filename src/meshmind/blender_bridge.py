@@ -13,6 +13,10 @@ from typing import Any
 from meshmind.schemas import WorkerResult
 from meshmind.security import ExecutionPolicy
 
+DEFAULT_TIMEOUT_SECONDS = 300
+# Cycles on CPU: a 4096 bake takes far longer than any other step.
+COMMAND_TIMEOUT_SECONDS = {"bake_pbr_maps": 3600, "render_preview_views": 1800}
+
 WORKER_ENTRYPOINT = Path(__file__).resolve().parent / "blender_worker" / "entrypoint.py"
 
 
@@ -22,7 +26,17 @@ def find_blender_executable(explicit: str | None = None) -> str | None:
     env_bin = os.environ.get("BLENDER_BIN")
     if env_bin:
         return env_bin if Path(env_bin).exists() or shutil.which(env_bin) else None
-    return shutil.which("blender")
+    found = shutil.which("blender")
+    if found:
+        return found
+    # Installed, but not on PATH: Snap, macOS app bundle and the Windows installer.
+    program_files = Path(os.environ.get("PROGRAMFILES", r"C:\Program Files"))
+    candidates = [
+        Path("/snap/bin/blender"),
+        Path("/Applications/Blender.app/Contents/MacOS/Blender"),
+        *sorted(program_files.glob("Blender Foundation/Blender 5*/blender.exe"), reverse=True),
+    ]
+    return next((str(c) for c in candidates if c.is_file()), None)
 
 
 class BlenderBridge:
@@ -33,12 +47,13 @@ class BlenderBridge:
         blender_bin: str | None = None,
         *,
         policy: ExecutionPolicy | None = None,
-        timeout_seconds: int = 300,
+        timeout_seconds: int | None = None,
         allow_autoexec: bool = False,
     ) -> None:
         self.blender_bin = find_blender_executable(blender_bin)
         self.policy = policy or ExecutionPolicy()
-        self.timeout_seconds = timeout_seconds
+        env_timeout = os.environ.get("MESHMIND_BLENDER_TIMEOUT", "")
+        self.timeout_seconds = timeout_seconds or (int(env_timeout) if env_timeout.isdigit() else None)
         self.allow_autoexec = allow_autoexec
 
     @property
@@ -85,13 +100,29 @@ class BlenderBridge:
                 encoding="utf-8",
             )
             cmd = self.build_command_args(req_path, resp_path)
-            proc = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                timeout=self.timeout_seconds,
-                check=False,
+            timeout = self.timeout_seconds or COMMAND_TIMEOUT_SECONDS.get(
+                command, DEFAULT_TIMEOUT_SECONDS
             )
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=timeout,
+                    check=False,
+                )
+            except subprocess.TimeoutExpired:
+                return WorkerResult(
+                    ok=False,
+                    command=command,
+                    error=(
+                        f"Blender did not finish '{command}' in {timeout} s. Lower the resolution "
+                        "or samples, or raise MESHMIND_BLENDER_TIMEOUT (seconds)."
+                    ),
+                    exit_code=124,
+                )
             if resp_path.is_file():
                 payload = json.loads(resp_path.read_text(encoding="utf-8"))
                 return WorkerResult(
