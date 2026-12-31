@@ -36,6 +36,11 @@ def _is_collision(name: str) -> bool:
     return name.startswith(COLLISION_PREFIXES)
 
 
+def _is_helper(name: str) -> bool:
+    """Meshes that never count as the asset itself: collision and high-poly bake sources."""
+    return name.startswith(COLLISION_PREFIXES) or bool(re.search(r"_(high|hp)$", name, re.I))
+
+
 def _get_sources(obj: Any) -> list[dict[str, str]]:
     """Where an imported mesh came from. Empty for geometry built inside the worker."""
     try:
@@ -550,7 +555,7 @@ def op_mesh_join(params: dict[str, Any]) -> dict[str, Any]:
     objects = [
         o
         for o in _get_mesh_objects(names)
-        if names or not (_lod_level(o.name) or _is_collision(o.name))
+        if names or not (_lod_level(o.name) or _is_helper(o.name))
     ]
     if not objects:
         raise ValueError("No mesh objects to join.")
@@ -692,7 +697,7 @@ def op_uv_unwrap_and_pack(params: dict[str, Any]) -> dict[str, Any]:
                 "The scene already has LODs, and each would get a different UV layout. "
                 "Unwrap and bake before mesh_generate_lods, or pass object_names."
             )
-        objects = [o for o in objects if not _is_collision(o.name)]
+        objects = [o for o in objects if not _is_helper(o.name)]
     resolution = int(params.get("texture_resolution", 2048))
     gutter_px = int(params.get("gutter_px", 16))
     # pack_islands leaves the margin on both sides of an island. ADD lands within about a pixel
@@ -859,12 +864,7 @@ def op_bake_pbr_maps(params: dict[str, Any]) -> dict[str, Any]:
     for obj in _get_mesh_objects():
         if obj in (low_obj, high_obj):
             continue
-        overlaps = (
-            _lod_level(obj.name)
-            or _is_collision(obj.name)
-            or re.search(r"_(high|hp)$", obj.name, re.I)
-        )
-        if overlaps:
+        if _lod_level(obj.name) or _is_helper(obj.name):
             hidden[obj.name] = obj.hide_render
             obj.hide_render = True
 
@@ -1051,7 +1051,7 @@ def op_render_preview_views(params: dict[str, Any]) -> dict[str, Any]:
     # Only LOD0 is on screen at a time in the game: hide what would be drawn on top of it.
     meshes = []
     for obj in _get_mesh_objects():
-        if _lod_level(obj.name) or _is_collision(obj.name):
+        if _lod_level(obj.name) or _is_helper(obj.name):
             obj.hide_render = True
         else:
             meshes.append(obj)
@@ -1131,7 +1131,8 @@ def op_asset_export(params: dict[str, Any]) -> dict[str, Any]:
         raise ValueError(f"Unsupported lods: {lods} (use auto, all or lod0)")
     warnings: list[str] = []
 
-    meshes = _get_mesh_objects()
+    # Collision meshes belong in the file; a high-poly bake source does not.
+    meshes = [o for o in _get_mesh_objects() if _is_collision(o.name) or not _is_helper(o.name)]
     if not meshes:
         raise ValueError("The scene has no mesh to export.")
     extra = [o for o in meshes if _lod_level(o.name)]

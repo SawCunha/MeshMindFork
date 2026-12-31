@@ -14,6 +14,7 @@ from meshmind.schemas import QualityReport, ValidationIssue
 
 BLENDER_NUMERIC_SUFFIX_RE = re.compile(r"\.\d{3}$")
 LOD_SUFFIX_RE = re.compile(r"_LOD(\d+)$")
+HIGH_POLY_RE = re.compile(r"_(high|hp)$", re.IGNORECASE)
 UV_TOLERANCE = 0.001
 
 
@@ -162,7 +163,12 @@ def validate_scene_report(
     meshes = [o for o in scene_data.get("objects", []) if o.get("type") == "MESH"]
     collision_prefix = str(active_profile.naming.get("prefixes", {}).get("collision", "UCX_"))
     colliders = [o for o in meshes if str(o.get("name", "")).startswith(collision_prefix)]
-    meshes = [o for o in meshes if o not in colliders]
+    # High-poly bake sources stay in the .blend and are never exported.
+    meshes = [
+        o
+        for o in meshes
+        if o not in colliders and not HIGH_POLY_RE.search(str(o.get("name", "")))
+    ]
     lod_tris: dict[int, int] = {}
     unique_materials: set[str] = set()
     checks_not_run: list[str] = ["uv_overlap"]
