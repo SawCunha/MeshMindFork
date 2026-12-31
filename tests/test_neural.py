@@ -251,17 +251,17 @@ class TestSubprocessAndHelpers(unittest.TestCase):
 
         script = "import pathlib, sys; pathlib.Path(sys.argv[1]).write_bytes(b'glTF-bytes')"
         template = json.dumps([sys.executable, "-c", script, "{output}"])
-        with mock.patch.dict(os.environ, {"MESHMIND_PIXAL3D_CMD": template}):
+        with mock.patch.dict(os.environ, {"MESHMIND_TRIPOSR_CMD": template}):
             registry = create_default_registry()
             with tempfile.TemporaryDirectory() as tmp:
                 img = Path(tmp) / "ref.png"
                 out = Path(tmp) / "gen.glb"
-                # Cut out: Pixal3D would remove a background with a non-commercial model.
+                # Cut out: TripoSR would remove a background with a non-commercial model.
                 cutout = Image.new("RGBA", (32, 32), (0, 0, 0, 0))
                 cutout.paste((200, 60, 30, 255), (8, 8, 24, 24))
                 cutout.save(img)
                 res = registry.generate(
-                    NeuralRequest(backend_id="pixal3d", output_path=out, image_path=img, seed=9)
+                    NeuralRequest(backend_id="triposr", output_path=out, image_path=img, seed=9)
                 )
                 self.assertTrue(res.ok, res.error)
                 self.assertTrue(res.commercial_safe)

@@ -16,11 +16,12 @@ Duas variáveis por gerador, no `env` do servidor `meshmind` (`.mcp.json`):
 | `MESHMIND_<NOME>_CWD` | A pasta em que ele roda, quase sempre a do repositório dele |
 | `MESHMIND_NEURAL_TIMEOUT` | Limite em segundos (padrão: 600). A primeira vez baixa os pesos: use mais |
 | `MESHMIND_REMBG_BIN` | Caminho do `rembg`, quando ele não está no `PATH` |
+| `MESHMIND_<NOME>_COMMERCIAL` | `1` declara que você conferiu, e a sua versão não usa partes não comerciais |
 
 ```json
 "env": {
-  "MESHMIND_PIXAL3D_CMD": "[\"/caminho/Pixal3D/.venv/bin/python\", \"inference.py\", \"--image\", \"{image}\", \"--output\", \"{output}\", \"--seed\", \"{seed}\", \"--low_vram\"]",
-  "MESHMIND_PIXAL3D_CWD": "/caminho/Pixal3D",
+  "MESHMIND_TRELLIS2_CMD": "[\"/caminho/3dgen/.venv/bin/python\", \"generate.py\", \"{image}\", \"{output}\", \"--seed\", \"{seed}\"]",
+  "MESHMIND_TRELLIS2_CWD": "/caminho/3dgen",
   "MESHMIND_NEURAL_TIMEOUT": "3600"
 }
 ```
@@ -37,15 +38,33 @@ O comando aceita `{image}`, `{prompt}`, `{seed}`, `{output}` (o `.glb` a escreve
 | [TripoSR](https://github.com/VAST-AI-Research/TripoSR) | `run.py {image} --output-dir {output_dir} --model-save-format glb` |
 | [PartCrafter](https://github.com/wgsxm/PartCrafter) | `scripts/inference_partcrafter.py --image_path {image} --num_parts 4 --output_dir {output_dir} --tag out --seed {seed}` |
 | [SF3D](https://github.com/Stability-AI/stable-fast-3d) | `run.py {image} --output-dir {output_dir}` |
-| [TRELLIS.2](https://github.com/microsoft/TRELLIS.2), [Hunyuan3D](https://github.com/Tencent-Hunyuan/Hunyuan3D-2.1) | Não têm linha de comando: escreva um script que leia `{image}` e grave `{output}` |
+| [TRELLIS.2](https://github.com/microsoft/TRELLIS.2) | Não tem linha de comando: use uma das versões abaixo |
+| [Hunyuan3D](https://github.com/Tencent-Hunyuan/Hunyuan3D-2.1) | Não tem linha de comando: escreva um script que leia `{image}` e grave `{output}` |
 
 No TripoSR, não use `--bake-texture`: ele grava OBJ, mesmo com o nome `.glb`.
+
+## TRELLIS.2 e Pixal3D para uso comercial
+
+Os dois são MIT, mas as versões oficiais usam duas partes que não são: o RMBG-2.0, que remove o fundo, e o `nvdiffrast`, da NVIDIA, que grava as texturas no GLB. O MeshMind recusa essas versões, a não ser com `accept_restricted_license`, que marca o asset como não comercial.
+
+Existem versões MIT que trocam as duas partes. O modelo é o mesmo:
+
+| Versão | No lugar do `nvdiffrast` | Comando, depois do `python` |
+| :-- | :-- | :-- |
+| [3DGen](https://github.com/4lbi3/3DGen-consumer-trellis2-triposg-pixal3d): TRELLIS.2 em Windows, Linux e WSL2, testado pelo autor em uma placa de 6 GB | Um rasterizador próprio em PyTorch | `generate.py {image} {output} --seed {seed}` |
+| [Fork do maksonlee](https://github.com/maksonlee/TRELLIS.2): TRELLIS.2 em Linux e WSL2 | O cuBVH, do CuMesh | `tools/generate_commercial.py --input {image} --output {output} --seeds {seed}` |
+
+As duas removem o fundo com o BiRefNet (MIT). O MeshMind reconhece as duas pelos arquivos da pasta, e não só pelo nome do comando. No 3DGen, não use `--rembg rmbg2`.
+
+O 3DGen também faz Pixal3D, mas pela tela dele (`python app.py`), e não por um comando só. Baixe o GLB e importe com `scene_import_mesh`.
+
+Lemos o código das duas e não as rodamos com placa de vídeo. O DINOv3, da Meta, que todas usam, permite uso comercial, com termos próprios.
 
 ## Licenças
 
 | Gerador | Licença | Atenção |
 | :-- | :-- | :-- |
-| Pixal3D | MIT | Remove o fundo com o RMBG-2.0, que é CC BY-NC. Exporta o GLB com o `nvdiffrast`, cuja licença própria só permite uso não comercial. O cartão no Hugging Face está marcado como não disponível na UE |
+| Pixal3D | MIT | Remove o fundo com o RMBG-2.0, que é CC BY-NC. Exporta o GLB com o `nvdiffrast`, cuja licença própria só permite uso não comercial. Código e pesos são MIT desde maio de 2026, mas o cartão no Hugging Face ainda está marcado como não disponível na UE |
 | TRELLIS.2 | MIT | O mesmo RMBG-2.0 e o mesmo `nvdiffrast`. O DINOv3 tem termos próprios |
 | PartCrafter | MIT no repositório | A opção `--rmbg` usa o RMBG-1.4, não comercial |
 | TripoSR | MIT, código e modelo | Remove o fundo com o modelo padrão do `rembg`, que nas versões novas é o RMBG-2.0 |

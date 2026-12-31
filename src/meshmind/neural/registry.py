@@ -33,11 +33,12 @@ BUILTIN_BACKENDS: tuple[BackendSpec, ...] = (
             restrictions=(
                 "Without a transparent background in the picture, it runs BRIA RMBG-2.0 (CC BY-NC 4.0). "
                 "Its GLB export uses nvdiffrast, whose own license limits it to non-commercial use. "
-                "The model card on Hugging Face is marked as not available in the EU."
+                "The code and the weights are MIT since May 2026, but the model card on Hugging Face is marked as not available in the EU."
             ),
         ),
         homepage="https://github.com/TencentARC/Pixal3D",
         restricted_background_remover="briaai/RMBG-2.0",
+        restricted_exporter="nvdiffrast",
         env_var="MESHMIND_PIXAL3D_CMD",
         supports_pixel_match=True,
         supports_prop_sheets=True,
@@ -46,7 +47,7 @@ BUILTIN_BACKENDS: tuple[BackendSpec, ...] = (
     BackendSpec(
         id="trellis2",
         name="TRELLIS.2",
-        description="4B image-to-3D mesh + full PBR GLB. The official repository has no command line: needs a wrapper script.",
+        description="4B image-to-3D mesh + full PBR GLB. The official repository has no command line: use one of the versions in docs/neural.md, or a wrapper script.",
         modalities=("image",),
         output_format="glb",
         vram_gb=24,
@@ -58,12 +59,14 @@ BUILTIN_BACKENDS: tuple[BackendSpec, ...] = (
             requires_opt_in=False,
             restrictions=(
                 "Without a transparent background in the picture, it runs BRIA RMBG-2.0 (CC BY-NC 4.0). "
-                "Its GLB export uses nvdiffrast, whose own license limits it to non-commercial use, and "
-                "the DINOv3 encoder has terms of its own: check both."
+                "Its GLB export uses nvdiffrast, whose own license limits it to non-commercial use. "
+                "Versions without both exist, free for commercial use: docs/neural.md. "
+                "The DINOv3 encoder has terms of its own."
             ),
         ),
         homepage="https://github.com/microsoft/TRELLIS.2",
         restricted_background_remover="briaai/RMBG-2.0",
+        restricted_exporter="nvdiffrast",
         env_var="MESHMIND_TRELLIS2_CMD",
         supports_pixel_match=True,
         supports_prop_sheets=False,
@@ -206,7 +209,15 @@ class NeuralRegistry:
                     else f"No local adapter plugin installed. Set {spec.env_var} when configured."
                 )
             )
+            as_configured = None
+            if available:
+                exporter = getattr(adapter, "restricted_exporter", lambda: None)()
+                as_configured = spec.license.commercial_safe and exporter is None
+            if commercial_only and as_configured is False:
+                continue
             entry = spec.to_dict()
+            # The same generator can be installed with or without its non-commercial parts.
+            entry["commercial_safe_as_configured"] = as_configured
             entry["available"] = available
             entry["unavailable_reason"] = None if available else reason
             items.append(entry)

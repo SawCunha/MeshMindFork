@@ -27,6 +27,11 @@ from meshmind.provenance import sha256_file
 
 DEFAULT_NEURAL_TIMEOUT_SECONDS = 600
 PLACEHOLDER = re.compile(r"\{(image|prompt|seed|output|output_dir|bg_remover|backend)\}")
+# Script of a tool changed to use only parts free for commercial use -> the file that proves it.
+COMMERCIAL_VERSIONS = {
+    "generate_commercial.py": "commercial_guard.py",  # maksonlee/TRELLIS.2
+    "generate.py": "shims/nvdiffrast/torch.py",  # 4lbi3/3DGen-consumer-trellis2-triposg-pixal3d
+}
 # Names that generators give to the whole asset when they also write each part.
 WHOLE_ASSET_NAMES = ("object", "mesh", "model", "output")
 
@@ -173,9 +178,32 @@ class SubprocessNeuralAdapter(NeuralAdapter):
             env["MESHMIND_NEURAL_SEED"] = str(request.seed)
         return env
 
+    def commercial_version(self) -> bool:
+        """Whether the command is a version of the tool made without the non-commercial parts.
+
+        A name in the command proves nothing: the file that replaces nvdiffrast has to be there.
+        For any other version, whoever configures it declares it with MESHMIND_*_COMMERCIAL=1.
+        """
+        if os.environ.get(self.spec.env_var.removesuffix("_CMD") + "_COMMERCIAL", "").strip() == "1":
+            return True
+        for position, token in enumerate(self._template):
+            script = Path(token)
+            if script.name not in COMMERCIAL_VERSIONS or "rmbg2" in self._template[position:]:
+                continue
+            script = (self._cwd or Path.cwd()) / script
+            if script.is_file() and (script.parent / COMMERCIAL_VERSIONS[script.name]).is_file():
+                return True
+        return False
+
+    def restricted_exporter(self) -> str | None:
+        """The non-commercial library that this command uses to write the GLB."""
+        return None if self.commercial_version() else self.spec.restricted_exporter
+
     def _restricted_remover(self) -> str | None:
         """The non-commercial remover that this command runs on a picture that is not cut out."""
         spec = self.spec
+        if self.commercial_version():
+            return None
         if spec.background_remover_flag is not None and spec.background_remover_flag not in self._template:
             return None
         if spec.background_remover_off_flag in self._template:
@@ -247,7 +275,16 @@ class SubprocessNeuralAdapter(NeuralAdapter):
         with tempfile.TemporaryDirectory(prefix=".meshmind_", dir=final.parent, ignore_cleanup_errors=True) as name:
             folder = Path(name) / "out"
             folder.mkdir()
+            exporter = self.restricted_exporter()
+            if exporter and not request.accept_restricted_license:
+                return failed(
+                    f"Backend '{self.spec.id}', as configured, writes the GLB with {exporter}, which is not for "
+                    "commercial use. Configure one of the versions without it (docs/neural.md), or, for a "
+                    "non-commercial asset, pass accept_restricted_license."
+                )
             picture, remover, warnings, error = self._prepare_background(request, Path(name))
+            if exporter:
+                warnings.append(f"The GLB is written with {exporter}, which is not for commercial use.")
             if error is not None:
                 return failed(error, warnings)
             inner = NeuralRequest(
@@ -290,9 +327,10 @@ class SubprocessNeuralAdapter(NeuralAdapter):
                     return failed(f"Backend '{self.spec.id}' wrote a file that is not a GLB: {mesh.name}", warnings)
             os.replace(mesh, final)
 
-        restricted = remover == self.spec.restricted_background_remover
+        restricted = [part for part in (remover if remover == self._restricted_remover() else None, exporter) if part]
         metadata: dict[str, Any] = {
             "background_remover": remover,
+            "exporter": exporter,
             "output_sha256": sha256_file(final),
             "output_bytes": final.stat().st_size,
             "seconds": round(time.monotonic() - started, 1),
@@ -303,7 +341,7 @@ class SubprocessNeuralAdapter(NeuralAdapter):
             ok=True,
             backend_id=self.spec.id,
             output_path=str(request.output_path),
-            license_id=f"{self.spec.license.license_id} with {remover} (non-commercial)" if restricted else self.spec.license.license_id,
+            license_id=f"{self.spec.license.license_id} with {' and '.join(restricted)} (non-commercial)" if restricted else self.spec.license.license_id,
             commercial_safe=self.spec.license.commercial_safe and not restricted,
             seed=request.seed,
             warnings=warnings,

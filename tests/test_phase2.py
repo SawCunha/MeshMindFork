@@ -53,7 +53,7 @@ class Case(unittest.TestCase):
         image.save(self.dir / name)
         return self.dir / name
 
-    def run_tool(self, code: str, *args: str, backend: str = "pixal3d", cut: bool = True, timeout: float = 30, **request):
+    def run_tool(self, code: str, *args: str, backend: str = "triposr", cut: bool = True, timeout: float = 30, **request):
         spec = create_default_registry().get_spec(backend)
         adapter = SubprocessNeuralAdapter(spec, [sys.executable, "-c", code, *(args or ("{output}",))], timeout_seconds=timeout)
         return adapter.generate(NeuralRequest(backend, self.out, image_path=self.picture(cut=cut), **request))
@@ -101,9 +101,9 @@ class TestAdapter(Case):
     def test_folder_of_the_tool(self) -> None:
         (self.dir / "repo").mkdir()
         code = "import os; assert os.path.basename(os.getcwd()) == 'repo'\n" + WRITE
-        with mock.patch.dict(os.environ, {"MESHMIND_PIXAL3D_CWD": str(self.dir / "repo")}):
+        with mock.patch.dict(os.environ, {"MESHMIND_TRIPOSR_CWD": str(self.dir / "repo")}):
             self.assertTrue(self.run_tool(code).ok)
-        with mock.patch.dict(os.environ, {"MESHMIND_PIXAL3D_CWD": str(self.dir / "gone")}):
+        with mock.patch.dict(os.environ, {"MESHMIND_TRIPOSR_CWD": str(self.dir / "gone")}):
             self.assertIn("not found", self.run_tool(code).error or "")
 
     def test_prompt_is_literal(self) -> None:
@@ -123,9 +123,9 @@ class TestAdapter(Case):
         (repo / name).write_text(f'@"{sys.executable}" %*\n' if os.name == "nt" else f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
         (repo / name).chmod(0o755)
         (repo / "w.py").write_text(WRITE)
-        env = {"MESHMIND_PIXAL3D_CWD": str(repo), "MESHMIND_PIXAL3D_CMD": json.dumps([f"./{name}", "w.py", "{output}"])}
+        env = {"MESHMIND_TRIPOSR_CWD": str(repo), "MESHMIND_TRIPOSR_CMD": json.dumps([f"./{name}", "w.py", "{output}"])}
         with mock.patch.dict(os.environ, env):
-            result = create_default_registry().generate(NeuralRequest("pixal3d", self.out, image_path=self.picture()))
+            result = create_default_registry().generate(NeuralRequest("triposr", self.out, image_path=self.picture()))
         self.assertTrue(result.ok, result.error)
 
     def test_windows_paths(self) -> None:
@@ -135,14 +135,14 @@ class TestAdapter(Case):
 
     def test_typo_in_one_variable_does_not_stop_the_server(self) -> None:
         for bad in ('["tool"', "tool 'x", '{"a": 1}]'):
-            with self.subTest(bad), mock.patch.dict(os.environ, {"MESHMIND_PIXAL3D_CMD": bad, "MESHMIND_NEURAL_TIMEOUT": "0"}):
+            with self.subTest(bad), mock.patch.dict(os.environ, {"MESHMIND_TRIPOSR_CMD": bad, "MESHMIND_NEURAL_TIMEOUT": "0"}):
                 listed = MeshMindMCPServer().call_tool("neural_list_backends")["backends"]
                 self.assertFalse(next(b for b in listed if b["id"] == "pixal3d")["available"])
 
 
 class TestBackground(Case):
     def test_backend_with_a_non_commercial_remover_needs_a_cutout(self) -> None:
-        for backend in ("pixal3d", "trellis2", "triposr"):
+        for backend in ("triposr",):
             refused = self.run_tool(WRITE, backend=backend, cut=False)
             self.assertIn("RMBG-2.0", refused.error or "")
             # Asking for no remover, or naming one in the command, does not turn off the one inside.
@@ -151,12 +151,49 @@ class TestBackground(Case):
             self.assertTrue(clean.commercial_safe)
             self.assertIn("already cut out", clean.metadata["background_remover"])
 
+    def test_official_version_with_a_non_commercial_exporter(self) -> None:
+        for backend in ("pixal3d", "trellis2"):
+            self.assertIn("nvdiffrast", self.run_tool(WRITE, backend=backend).error or "")
+            result = self.run_tool(WRITE, backend=backend, accept_restricted_license=True)
+            self.assertTrue(result.ok, result.error)
+            self.assertFalse(result.commercial_safe)
+            self.assertIn("nvdiffrast", result.license_id)
+
+    def test_versions_made_for_commercial_use(self) -> None:
+        for script, proof in (("tools/generate_commercial.py", "tools/commercial_guard.py"), ("generate.py", "shims/nvdiffrast/torch.py")):
+            with self.subTest(script):
+                repo = self.dir / Path(script).stem
+                (repo / script).parent.mkdir(parents=True, exist_ok=True)
+                (repo / script).write_text(WRITE)
+
+                def run(*more: str):
+                    env = {"MESHMIND_TRELLIS2_CWD": str(repo), "MESHMIND_TRELLIS2_CMD": json.dumps([sys.executable, script, "{output}", *more])}
+                    with mock.patch.dict(os.environ, env):
+                        registry = create_default_registry()
+                        listed = {b["id"]: b for b in registry.list_backends()}["trellis2"]["commercial_safe_as_configured"]
+                        result = registry.generate(NeuralRequest("trellis2", self.out, image_path=self.picture(cut=False)))
+                    self.assertEqual(listed, result.ok)
+                    return result
+
+                self.assertFalse(run().ok, "the name of the script alone was taken as proof")
+                (repo / proof).parent.mkdir(parents=True, exist_ok=True)
+                (repo / proof).write_text("")
+                result = run()
+                self.assertTrue(result.ok, result.error)
+                self.assertTrue(result.commercial_safe)
+                self.assertEqual(result.license_id, "MIT")
+                self.assertFalse(run("--rembg", "rmbg2").ok)
+
+    def test_other_version_is_declared_by_who_configures_it(self) -> None:
+        with mock.patch.dict(os.environ, {"MESHMIND_PIXAL3D_COMMERCIAL": "1"}):
+            self.assertTrue(self.run_tool(WRITE, backend="pixal3d", cut=False).commercial_safe)
+
     def test_tool_always_receives_a_cutout_in_rgba(self) -> None:
         from PIL import Image
 
         # The generators only trust the transparency of an RGBA file.
         code = "import sys; from PIL import Image; p = Image.open(sys.argv[2]); assert p.mode == 'RGBA' and p.getpixel((0, 0))[3] == 0\n" + WRITE
-        spec = create_default_registry().get_spec("pixal3d")
+        spec = create_default_registry().get_spec("triposr")
         adapter = SubprocessNeuralAdapter(spec, [sys.executable, "-c", code, "{output}", "{image}"])
         source = Image.open(self.picture())
         for name, make in {
@@ -166,7 +203,7 @@ class TestBackground(Case):
         }.items():
             make().save(self.dir / name)
             with self.subTest(name):
-                result = adapter.generate(NeuralRequest("pixal3d", self.out, image_path=self.dir / name))
+                result = adapter.generate(NeuralRequest("triposr", self.out, image_path=self.dir / name))
                 self.assertTrue(result.ok, result.error)
 
     def test_agreeing_does_not_make_it_commercial(self) -> None:
@@ -215,14 +252,14 @@ class FakeBridge(BlenderBridge):
 
 
 class TestLicenseFollowsTheMesh(Case):
-    def server(self, backend: str = "pixal3d") -> MeshMindMCPServer:
+    def server(self, backend: str = "triposr") -> MeshMindMCPServer:
         registry = create_default_registry()
         registry.register_adapter(SubprocessNeuralAdapter(registry.get_spec(backend), [sys.executable, "-c", WRITE, "{output}"]))
         return MeshMindMCPServer(bridge=FakeBridge(self.dir), neural_registry=registry)
 
     def generate(self, server: MeshMindMCPServer, **args) -> dict:
         return server.call_tool("neural_generate_asset", {
-            "image_path": str(self.picture()), "output_path": str(self.out), **args})
+            "backend_id": "triposr", "image_path": str(self.picture()), "output_path": str(self.out), **args})
 
     def record(self, server: MeshMindMCPServer, **args) -> dict:
         out = server.call_tool("asset_export", {"output_path": "x.glb", "roundtrip_verify": False, **args})
@@ -236,7 +273,7 @@ class TestLicenseFollowsTheMesh(Case):
         self.generate(server, blend_out="x.blend", seed=7, image_license_id="own-work")
         record = self.record(server)
         self.assertTrue(record["commercial_safe"])
-        self.assertEqual((record["license"], record["seed"], record["upstream_generator"]), ("MIT", 7, "pixal3d"))
+        self.assertEqual((record["license"], record["seed"], record["upstream_generator"]), ("MIT", 7, "triposr"))
 
     def test_importing_later_does_not_wash_the_license(self) -> None:
         server = self.server("sf3d")
@@ -407,11 +444,11 @@ class TestServerOverStdio(Case):
     def test_generation_does_not_eat_the_next_message(self) -> None:
         calls = [
             {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "neural_generate_asset", "arguments": {
-                "image_path": str(self.picture()), "output_path": str(self.out)}}},
+                "backend_id": "triposr", "image_path": str(self.picture()), "output_path": str(self.out)}}},
             {"jsonrpc": "2.0", "id": 2, "method": "ping"},
         ]
         command = json.dumps([sys.executable, "-c", "import sys; sys.stdin.read()\n" + WRITE, "{output}"])
-        env = {**os.environ, "PYTHONPATH": str(SRC_DIR), "MESHMIND_PIXAL3D_CMD": command}
+        env = {**os.environ, "PYTHONPATH": str(SRC_DIR), "MESHMIND_TRIPOSR_CMD": command}
         process = subprocess.Popen([sys.executable, "-m", "meshmind", "serve"], env=env, text=True,
                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         assert process.stdin and process.stdout

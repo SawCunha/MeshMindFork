@@ -78,6 +78,8 @@ class BackendSpec:
     background_remover_flag: str | None = None
     # The option that turns it off.
     background_remover_off_flag: str | None = None
+    # Library not for commercial use that the official tool runs to write the GLB.
+    restricted_exporter: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -95,6 +97,7 @@ class BackendSpec:
             "supports_prop_sheets": self.supports_prop_sheets,
             "recommended": self.recommended,
             "restricted_background_remover": self.restricted_background_remover,
+            "restricted_exporter": self.restricted_exporter,
         }
 
 
