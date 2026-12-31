@@ -3,16 +3,19 @@
 # requires-python = ">=3.11"
 # dependencies = []
 # ///
-"""Instala as skills e rules do MeshMind em um projeto, para Claude Code, OpenCode e Antigravity (agy).
+"""Instala o MeshMind em um projeto: skills, rule, subagentes, hooks e servidor MCP.
 
-Inspirado na arquitetura de instalação de SawCunha/game-production-skills (clean-room).
+Serve a Claude Code, OpenCode e Antigravity (agy). Inspirado na arquitetura de instalação de
+SawCunha/game-production-skills (clean-room).
 
 Uso:
   ./scripts/install_skills.sh [PASTA] --para claude,opencode,agy
-  ./scripts/install_skills.sh [PASTA] --simular     # dry-run
-  ./scripts/install_skills.sh [PASTA] --conferir    # verifica instalação e dependências
+  ./scripts/install_skills.sh [PASTA] --simular     # mostra o que faria
+  ./scripts/install_skills.sh [PASTA] --conferir    # sai com 1 se algo faltar ou mudar
   ./scripts/install_skills.sh [PASTA] --remover     # desfaz a instalação
-  ./scripts/install_skills.sh [PASTA] --install-deps --with-gltf-validator
+
+Regra de ouro: o que é do usuário não é apagado nem trocado. Arquivo nosso que ele editou vai para
+.meshmind-skills/previous/ antes de sair; arquivo dele com o mesmo nome fica onde está.
 """
 
 from __future__ import annotations
@@ -22,32 +25,75 @@ import datetime
 import hashlib
 import importlib.util
 import json
+import os
 import pathlib
 import shutil
 import subprocess
 import sys
+from typing import Any
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-SRC_RULES = ROOT / ".agents" / "rules"
-SRC_SKILLS = ROOT / ".agents" / "skills"
+SRC = ROOT / ".agents"
+SRC_SKILLS = SRC / "skills"
+SRC_RULES = SRC / "rules"
+SRC_AGENTS = SRC / "agents"
+SRC_HOOKS = SRC / "hooks"
 SETUP_ENV = ROOT / "scripts" / "setup_env.sh"
+
+# As outras rules são de quem desenvolve o MeshMind e ficam só neste repositório.
+PROJECT_RULES = ("3d-assets.md",)
 
 STATE_DIR_NAME = ".meshmind-skills"
 INSTALL_JSON = "install.json"
 PREVIOUS_DIR = "previous"
+STATE_SCHEMA = 2
 
 BEGIN_MARK = "<!-- meshmind-skills:inicio -->"
 END_MARK = "<!-- meshmind-skills:fim -->"
+MCP_NAME = "meshmind"
+REPO_URL = "https://github.com/mateus-fraga/MeshMind"
 
-AGENTS: dict[str, tuple[str, str, str, str]] = {
-    # key: (label, skills_dir, rules_dir, instructions_file)
-    "claude": ("Claude Code", ".claude/skills", ".claude/rules", "CLAUDE.md"),
-    "opencode": ("OpenCode", ".agents/skills", ".opencode/rules", "AGENTS.md"),
-    "agy": ("Antigravity (agy)", ".agents/skills", ".agents/rules", "AGENTS.md"),
+AGENTS: dict[str, dict[str, str]] = {
+    "claude": {
+        "label": "Claude Code",
+        "skills": ".claude/skills",
+        "rules": ".claude/rules",
+        "agents": ".claude/agents",
+        "hooks": ".claude/hooks",
+        "doc": "CLAUDE.md",
+        "mcp": ".mcp.json",
+    },
+    "opencode": {
+        "label": "OpenCode",
+        "skills": ".agents/skills",
+        "agents": ".opencode/agents",
+        "doc": "AGENTS.md",
+        "mcp": "opencode.json",
+    },
+    "agy": {
+        "label": "Antigravity (agy)",
+        "skills": ".agents/skills",
+        "rules": ".agents/rules",
+        "agents": ".agents/agents",
+        "doc": "AGENTS.md",
+    },
 }
+CLAUDE_SETTINGS = ".claude/settings.json"
+HOOK_FILE = "meshmind_hooks.py"
+
+# Únicas pastas em que o instalador põe ou tira coisas. A 0.2.0 também usava .opencode/rules.
+OWNED_DIRS = {a[k] for a in AGENTS.values() for k in ("skills", "rules", "agents", "hooks") if k in a}
+OWNED_DIRS.add(".opencode/rules")
 
 _VERSION_FILE = ROOT / "VERSION"
-VERSION = _VERSION_FILE.read_text(encoding="utf-8").strip() if _VERSION_FILE.is_file() else "0.1.0"
+VERSION = _VERSION_FILE.read_text(encoding="utf-8").strip() if _VERSION_FILE.is_file() else "0.0.0"
+
+
+class InstallError(Exception):
+    """Motivo para parar antes de mudar qualquer arquivo."""
+
+
+# ---------------------------------------------------------------- arquivos
 
 
 def parse_agents(text: str) -> list[str]:
@@ -71,30 +117,82 @@ def detect_agents(target: pathlib.Path) -> list[str]:
 
 
 def dir_digest(path: pathlib.Path) -> str:
+    """Hash do conteúdo. Ignora o cache do Python, que aparece só de rodar um script da skill."""
     h = hashlib.sha256()
     if path.is_file():
         h.update(path.read_bytes())
         return h.hexdigest()
-    for item in sorted(p for p in path.rglob("*") if p.is_file()):
+    for item in sorted(p for p in path.rglob("*") if p.is_file() and "__pycache__" not in p.parts):
         h.update(str(item.relative_to(path)).encode())
         h.update(item.read_bytes())
     return h.hexdigest()
 
 
-def check_frontmatter(path: pathlib.Path, required_keys: tuple[str, ...]) -> None:
-    lines = path.read_text(encoding="utf-8").splitlines()
-    if not lines or lines[0].strip() != "---":
-        raise ValueError(f"Frontmatter YAML ausente em {path}")
-    header = "\n".join(lines[1:20])
-    for key in required_keys:
-        if not any(line.startswith(f"{key}:") for line in header.splitlines()):
-            raise ValueError(f"Chave obrigatória '{key}:' ausente no frontmatter de {path}")
+def text_digest(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def read_text(path: pathlib.Path) -> tuple[str, str]:
+    """(texto com \\n, fim de linha do arquivo). Erro claro se não for UTF-8."""
+    try:
+        raw = path.read_bytes().decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise InstallError(f"{path} não está em UTF-8. Converta o arquivo e rode de novo.") from exc
+    return raw.replace("\r\n", "\n"), "\r\n" if "\r\n" in raw else "\n"
+
+
+def write_text(path: pathlib.Path, text: str, newline: str = "\n") -> None:
+    """Grava inteiro ou não grava: uma queda no meio não deixa o arquivo do usuário pela metade."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    real = path.resolve()
+    tmp = real.with_name(real.name + ".meshmind-tmp")
+    tmp.write_bytes(text.replace("\n", newline).encode("utf-8"))
+    if real.exists():
+        shutil.copymode(real, tmp)
+    os.replace(tmp, real)
+
+
+def read_json(path: pathlib.Path) -> dict[str, Any]:
+    if not path.is_file():
+        return {}
+    text, _ = read_text(path)
+    try:
+        data = json.loads(text or "{}")
+    except json.JSONDecodeError as exc:
+        raise InstallError(f"{path} não é um JSON válido ({exc}). Corrija e rode de novo.") from exc
+    if not isinstance(data, dict):
+        raise InstallError(f"{path} deveria ser um objeto JSON.")
+    return data
+
+
+def write_json(path: pathlib.Path, data: dict[str, Any]) -> None:
+    newline = read_text(path)[1] if path.is_file() else "\n"
+    write_text(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n", newline)
+
+
+# ---------------------------------------------------------------- origem
+
+
+def parse_frontmatter(path: pathlib.Path, required: tuple[str, ...]) -> tuple[dict[str, str], str]:
+    """Cabeçalho simples (chave: valor, uma linha por chave) e o corpo."""
+    text, _ = read_text(path)
+    parts = text.split("---\n", 2)
+    if len(parts) != 3 or parts[0].strip():
+        raise InstallError(f"Frontmatter YAML ausente em {path}")
+    header = dict(line.split(": ", 1) for line in parts[1].splitlines() if ": " in line)
+    header = {key: value.strip().strip('"') for key, value in header.items()}
+    for key in required:
+        if not header.get(key, "").strip():
+            raise InstallError(f"Chave obrigatória '{key}:' ausente no frontmatter de {path}")
+    return header, parts[2]
 
 
 def list_source_rules() -> list[pathlib.Path]:
-    if not SRC_RULES.is_dir():
-        return []
-    return sorted(p for p in SRC_RULES.glob("*.md") if p.is_file())
+    return [SRC_RULES / name for name in PROJECT_RULES if (SRC_RULES / name).is_file()]
+
+
+def list_source_agents() -> list[pathlib.Path]:
+    return sorted(SRC_AGENTS.glob("*.md")) if SRC_AGENTS.is_dir() else []
 
 
 def list_source_skills() -> list[pathlib.Path]:
@@ -103,352 +201,551 @@ def list_source_skills() -> list[pathlib.Path]:
     return sorted(p for p in SRC_SKILLS.iterdir() if p.is_dir() and (p / "SKILL.md").is_file())
 
 
+def render_rule(path: pathlib.Path, agent: str) -> str:
+    """O Claude Code só lê `paths`; o Antigravity usa `trigger` e `globs`."""
+    header, body = parse_frontmatter(path, ("description", "globs"))
+    globs = [g.strip() for g in header["globs"].split(",")]
+    if agent == "claude":
+        lines = ["paths:", *(f'  - "{g}"' for g in globs)]
+    else:
+        lines = ["trigger: glob", f"globs: \"{', '.join(globs)}\"", f"description: {header['description']}"]
+    return "---\n" + "\n".join(lines) + "\n---\n" + body
+
+
+def render_agent(path: pathlib.Path, agent: str) -> str:
+    """A origem está no formato do Claude Code; as outras ferramentas têm cabeçalho próprio."""
+    header, body = parse_frontmatter(path, ("name", "description", "model"))
+    if agent == "claude":
+        return read_text(path)[0]
+    read_only = "Edit" not in header.get("tools", "Edit") or "Edit" in header.get("disallowedTools", "")
+    lines = [f"name: {header['name']}", f"description: {header['description']}"]
+    if agent == "opencode":
+        lines += ["mode: subagent", "permission:", "  task: deny"]
+        if read_only:
+            lines.append("  edit: deny")
+    else:
+        lines += [f"model: {'flash' if header['model'] == 'haiku' else 'pro'}", "subagent: true", "mainAgent: false"]
+    return "---\n" + "\n".join(lines) + "\n---\n" + body
+
+
+def is_clone() -> bool:
+    return (ROOT / ".git").exists()
+
+
+def mcp_command() -> list[str]:
+    """Servidor MCP pelo uvx: não precisa de clone nem de .venv no projeto do usuário."""
+    source = ROOT.as_posix() if is_clone() else f"git+{REPO_URL}@v{VERSION}"
+    return ["uvx", "--python", ">=3.11", "--from", f"meshmind[qa] @ {source}" if "+" in source else f"{source}[qa]", "meshmind", "serve"]
+
+
+def mcp_entry(agent: str) -> dict[str, Any]:
+    command = mcp_command()
+    if agent == "opencode":
+        return {"type": "local", "command": command, "enabled": True}
+    return {"command": command[0], "args": command[1:]}
+
+
+def hooks_config() -> dict[str, list[dict[str, Any]]]:
+    def run(event: str) -> list[dict[str, Any]]:
+        script = f"${{CLAUDE_PROJECT_DIR}}/.claude/hooks/{HOOK_FILE}"
+        args = ["run", "--quiet", "--no-project", "--script", script, event]
+        return [{"type": "command", "command": "uv", "args": args, "timeout": 15}]
+
+    return {
+        "PreToolUse": [{"matcher": "Bash|PowerShell|Write|Edit|mcp__meshmind__.*", "hooks": run("guard")}],
+        "PostToolUse": [{"matcher": "mcp__meshmind__.*", "hooks": run("track")}],
+        "Stop": [{"hooks": run("finish")}],
+    }
+
+
 def build_instruction_block(skills: list[pathlib.Path]) -> str:
-    skill_list = ", ".join(f"`{s.name}`" for s in skills)
+    names = ", ".join(f"`{s.name}`" for s in skills)
     return (
         f"{BEGIN_MARK}\n"
-        "## MeshMind skills\n"
-        f"Skills disponíveis: {skill_list}.\n"
-        "Antes de gerar, validar, reparar ou exportar assets 3D no Blender/Unity, carregue a skill correspondente.\n"
-        "Núcleo **Apache-2.0**: nunca copie código GPL/AGPL/CC BY-SA para fora do worker isolado.\n"
+        "## MeshMind\n\n"
+        f"Skills de assets 3D: {names}.\n"
+        "Carregue a skill correspondente antes de criar, consertar, validar ou exportar um asset 3D no Blender, "
+        "ou de levá-lo para a Unity.\n"
         f"{END_MARK}\n"
     )
 
 
-def update_instruction_file(path: pathlib.Path, block: str, *, dry_run: bool) -> str:
-    if path.is_file():
-        content = path.read_text(encoding="utf-8")
-        if BEGIN_MARK in content and END_MARK in content:
-            start = content.index(BEGIN_MARK)
-            end = content.index(END_MARK) + len(END_MARK)
-            updated = content[:start].rstrip() + "\n\n" + block + content[end:].lstrip()
-            action = "atualizado"
-        else:
-            updated = content.rstrip() + "\n\n" + block
-            action = "anexado"
-    else:
-        updated = block
-        action = "criado"
-    if not dry_run:
-        path.write_text(updated, encoding="utf-8")
-    return action
+# ---------------------------------------------------------------- instalação
 
 
-def remove_instruction_block(path: pathlib.Path, *, dry_run: bool) -> bool:
-    if not path.is_file():
-        return False
-    content = path.read_text(encoding="utf-8")
-    if BEGIN_MARK not in content or END_MARK not in content:
-        return False
-    start = content.index(BEGIN_MARK)
-    end = content.index(END_MARK) + len(END_MARK)
-    cleaned = (content[:start].rstrip() + "\n\n" + content[end:].lstrip()).strip()
-    if not dry_run:
-        if cleaned:
-            path.write_text(cleaned + "\n", encoding="utf-8")
+class Installer:
+    def __init__(self, target: pathlib.Path, *, dry_run: bool, force: bool = False) -> None:
+        self.target = target
+        self.dry = dry_run
+        self.force = force
+        self.state_dir = target / STATE_DIR_NAME
+        self.state_file = self.state_dir / INSTALL_JSON
+        self.broken_state = False
+        try:
+            self.state = read_json(self.state_file)
+        except InstallError as exc:
+            # Sem a ficha, tudo que já existe é tratado como do usuário: nada se perde.
+            print(f"    [AVISO] {exc} Seguindo sem ela.")
+            self.state = {}
+            self.broken_state = True
+        self.old_hashes: dict[str, str] = dict(self.state.get("hashes") or {})
+        self.hashes: dict[str, str] = {}
+        self.docs: list[str] = []
+        self.mcp_files: list[str] = []
+        self.has_hooks = False
+
+    def inside(self, rel: str) -> pathlib.Path | None:
+        """Caminho de um item nosso, ou None se ele sai das pastas conhecidas ou do projeto.
+
+        A ficha pode vir de um repositório de terceiros: ela não escolhe o que será apagado.
+        """
+        pure = pathlib.PurePosixPath(rel.replace("\\", "/"))
+        if pure.is_absolute() or ".." in pure.parts or pure.parent.as_posix() not in OWNED_DIRS:
+            return None
+        path = self.target / pure
+        if not path.parent.resolve().is_relative_to(self.target):
+            return None
+        return path
+
+    def set_aside(self, path: pathlib.Path) -> None:
+        stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+        backup = self.state_dir / PREVIOUS_DIR / f"{path.name}.{stamp}"
+        backup.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(path), str(backup))
+
+    def put(self, rel: str, source: pathlib.Path | bytes, digest: str) -> None:
+        """Instala uma pasta ou o conteúdo de um arquivo, sem passar por cima do que é do usuário."""
+        path = self.inside(rel)
+        if path is None:
+            print(f"    [MANTIDO] {rel}: a pasta aponta para fora do projeto")
+            return
+        if isinstance(source, pathlib.Path) and path.resolve() == source.resolve():
+            return
+        if path.is_symlink():
+            print(f"    [MANTIDO] {rel}: é um link seu")
+            return
+        if path.exists():
+            current = dir_digest(path)
+            if current == digest:
+                self.hashes[rel] = digest
+                print(f"    [OK] {rel}")
+                return
+            ours = self.old_hashes.get(rel)
+            if ours is None and not self.force:
+                print(f"    [MANTIDO] {rel}: já existia e não é do MeshMind (--forcar guarda uma cópia e troca)")
+                return
+            edited = current != ours
+            if edited:
+                print(f"    [BACKUP] {rel} -> {STATE_DIR_NAME}/{PREVIOUS_DIR}/")
+            if not self.dry:
+                if edited:
+                    self.set_aside(path)
+                elif path.is_dir():
+                    shutil.rmtree(path)
+                else:
+                    path.unlink()
+        if not self.dry:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if isinstance(source, pathlib.Path):
+                shutil.copytree(source, path, ignore=shutil.ignore_patterns("__pycache__"))
+            else:
+                path.write_bytes(source)
+        self.hashes[rel] = digest
+        print(f"    [OK] {rel}")
+
+    def take_out(self, rel: str) -> None:
+        """Retira um item nosso. O que foi editado vai para previous/."""
+        path = self.inside(rel)
+        if path is None:
+            print(f"    [IGNORADO] {rel}: fora das pastas do MeshMind")
+            return
+        if path.is_symlink() or not path.exists():
+            return
+        edited = dir_digest(path) != self.old_hashes.get(rel)
+        print(f"    [{'BACKUP' if edited else 'REMOVER'}] {rel}")
+        if self.dry:
+            return
+        if edited:
+            self.set_aside(path)
+        elif path.is_dir():
+            shutil.rmtree(path)
         else:
             path.unlink()
-    return True
+        for folder in (path.parent, path.parent.parent):
+            if folder != self.target and folder.is_dir() and not any(folder.iterdir()):
+                folder.rmdir()
 
+    # --- arquivos do usuário em que só um pedaço é nosso
 
-def backup_if_modified(dest: pathlib.Path, prev_hash: str | None, state_dir: pathlib.Path, *, dry_run: bool) -> bool:
-    if not dest.exists() or prev_hash is None:
-        return False
-    if dir_digest(dest) == prev_hash:
-        return False
-    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    backup = state_dir / PREVIOUS_DIR / f"{dest.name}.{stamp}"
-    if not dry_run:
-        backup.parent.mkdir(parents=True, exist_ok=True)
-        if dest.is_dir():
-            shutil.copytree(dest, backup)
+    def doc_block(self, rel: str, block: str | None) -> None:
+        path = self.target / rel
+        text, newline = read_text(path) if path.is_file() else ("", "\n")
+        before, after = text, ""
+        if BEGIN_MARK in text and END_MARK in text:
+            before, rest = text.split(BEGIN_MARK, 1)
+            after = rest.split(END_MARK, 1)[1]
+        elif block is None:
+            return
+        parts = [p.strip("\n") for p in (before, block or "", after) if p.strip()]
+        updated = "\n\n".join(parts) + "\n" if parts else ""
+        if updated == text:
+            return
+        print(f"    [OK] {rel}" if block else f"    [LIMPO] bloco MeshMind em {rel}")
+        if self.dry:
+            return
+        if updated:
+            write_text(path, updated, newline)
         else:
-            shutil.copy2(dest, backup)
-    return True
+            path.unlink()
 
+    def json_entry(self, rel: str, section: str, entry: dict[str, Any] | None) -> bool:
+        """Liga ou tira o nosso servidor em um JSON do usuário. Devolve False se ele já tem outro."""
+        path = self.target / rel
+        data = read_json(path)
+        servers = data.get(section)
+        servers = dict(servers) if isinstance(servers, dict) else {}
+        ours = self.state.get("mcp_entries", {}).get(rel)
+        current = servers.get(MCP_NAME)
+        if current is not None and current not in (ours, entry) and not self.force:
+            print(f"    [MANTIDO] {rel}: já há um servidor '{MCP_NAME}' configurado por você")
+            return False
+        if entry is None:
+            if current is None:
+                return False
+            del servers[MCP_NAME]
+        else:
+            servers[MCP_NAME] = entry
+        if current != entry:
+            print(f"    [OK] {rel} (servidor MCP)" if entry else f"    [LIMPO] servidor MCP em {rel}")
+            self.save_json(path, data, section, servers)
+        return True
 
-def _has_gltf_validator_npm() -> bool:
-    npm = shutil.which("npm")
-    if not npm:
-        return False
-    res = subprocess.run([npm, "list", "-g", "gltf-validator", "--depth=0"], capture_output=True, text=True, check=False)
-    return res.returncode == 0 and "gltf-validator@" in res.stdout
+    def save_json(self, path: pathlib.Path, data: dict[str, Any], section: str, value: Any) -> None:
+        data = {**data, section: value} if value else {k: v for k, v in data.items() if k != section}
+        if self.dry:
+            return
+        if data and set(data) != {"$schema"}:
+            write_json(path, data)
+        elif path.is_file():
+            path.unlink()
 
+    def settings_hooks(self, wanted: dict[str, list[dict[str, Any]]]) -> None:
+        """Troca só as entradas que chamam o nosso script; as do usuário ficam."""
+        path = self.target / CLAUDE_SETTINGS
+        data = read_json(path)
+        before = data.get("hooks")
+        before = before if isinstance(before, dict) else {}
+        merged = {
+            event: [e for e in entries if HOOK_FILE not in json.dumps(e)]
+            for event, entries in before.items()
+        }
+        for event, entries in wanted.items():
+            merged[event] = [*merged.get(event, []), *entries]
+        merged = {event: entries for event, entries in merged.items() if entries}
+        if merged != before:
+            print(f"    [OK] {CLAUDE_SETTINGS} (hooks)" if wanted else f"    [LIMPO] hooks em {CLAUDE_SETTINGS}")
+            self.save_json(path, data, "hooks", merged)
 
-def detect_missing_deps(venv_root: pathlib.Path | None = None) -> dict[str, bool]:
-    """Return mapping of dependency name -> True when missing."""
-    base = venv_root or ROOT
-    py_bin = base / ".venv" / "bin" / "python"
-    missing: dict[str, bool] = {}
-    if py_bin.is_file():
-        res = subprocess.run(
-            [
-                str(py_bin),
-                "-c",
-                (
-                    "import importlib.util, json, shutil\n"
-                    "data = {p: importlib.util.find_spec(p) is None for p in ('trimesh','numpy','scipy','open3d','mcp')}\n"
-                    "for t in ('blender','gltf-validator','sculta','npx'): data[t] = shutil.which(t) is None\n"
-                    "print(json.dumps(data))"
-                ),
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
+    # --- ações
+
+    def save_state(self, **choices: Any) -> None:
+        if self.dry:
+            return
+        # Em caso de falha no meio, a ficha guarda também o que já estava instalado antes.
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        # A ficha vale para a equipe; as cópias e o estado dos hooks são desta máquina.
+        write_text(self.state_dir / ".gitignore", f"{PREVIOUS_DIR}/\nhooks-state.json\n")
+        write_json(
+            self.state_file,
+            {
+                "schema": STATE_SCHEMA,
+                "version": VERSION,
+                **choices,
+                "installed_paths": sorted(self.hashes),
+                "instruction_files": self.docs,
+                "hashes": self.hashes,
+                "updated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            },
         )
-        if res.returncode == 0 and res.stdout.strip():
-            missing = json.loads(res.stdout.strip())
-    else:
-        for pkg in ("trimesh", "numpy", "scipy", "open3d", "mcp"):
-            missing[pkg] = importlib.util.find_spec(pkg) is None
-        for tool in ("blender", "gltf-validator", "sculta", "npx"):
-            missing[tool] = shutil.which(tool) is None
-    if missing.get("gltf-validator", True) and _has_gltf_validator_npm():
-        missing["gltf-validator"] = False
-    return missing
+
+    def preflight(self, agents: list[str]) -> None:
+        """Lê tudo que será mesclado antes de copiar: ou dá para terminar, ou nada muda."""
+        for key in agents:
+            for rel in (AGENTS[key]["doc"], AGENTS[key].get("mcp"), CLAUDE_SETTINGS if key == "claude" else None):
+                if rel is None or not (self.target / rel).is_file():
+                    continue
+                if not (self.target / rel).resolve().is_relative_to(self.target):
+                    raise InstallError(f"{rel} é um link para fora do projeto. Instale no projeto de destino dele.")
+                read_json(self.target / rel) if rel.endswith(".json") else read_text(self.target / rel)
+
+    def install(self, agents: list[str], *, rules: bool, subagents: bool, hooks: bool, mcp: bool) -> None:
+        self.preflight(agents)
+        skills = list_source_skills()
+        old_docs = list(self.state.get("instruction_files") or [])
+        old_mcp = dict(self.state.get("mcp_entries") or {})
+        mcp_entries: dict[str, Any] = {}
+        choices = {
+            "agents": agents,
+            "include_rules": rules,
+            "include_agents": subagents,
+            "include_hooks": hooks,
+            "include_mcp": mcp,
+        }
+        done = False
+        try:
+            for key in agents:
+                spec = AGENTS[key]
+                for skill in skills:
+                    rel = f"{spec['skills']}/{skill.name}"
+                    if rel not in self.hashes:
+                        self.put(rel, skill, dir_digest(skill))
+                texts = []
+                if rules and "rules" in spec:
+                    texts += [(f"{spec['rules']}/{r.name}", render_rule(r, key)) for r in list_source_rules()]
+                if subagents:
+                    texts += [(f"{spec['agents']}/{a.name}", render_agent(a, key)) for a in list_source_agents()]
+                if hooks and "hooks" in spec:
+                    texts.append((f"{spec['hooks']}/{HOOK_FILE}", read_text(SRC_HOOKS / HOOK_FILE)[0]))
+                for rel, text in texts:
+                    data = text.encode("utf-8")
+                    self.put(rel, data, text_digest(data))
+                if spec["doc"] not in self.docs:
+                    self.doc_block(spec["doc"], build_instruction_block(skills))
+                    self.docs.append(spec["doc"])
+                if mcp and "mcp" in spec:
+                    if key == "opencode" and (self.target / "opencode.jsonc").is_file():
+                        print("    [NOTA] opencode.jsonc encontrado: ligue o servidor MCP à mão (docs/installation.md)")
+                    else:
+                        entry = mcp_entry(key)
+                        if self.json_entry(spec["mcp"], "mcp" if key == "opencode" else "mcpServers", entry):
+                            mcp_entries[spec["mcp"]] = entry
+
+            hook_rel = f"{AGENTS['claude']['hooks']}/{HOOK_FILE}"
+            if "claude" in agents or (self.target / CLAUDE_SETTINGS).is_file():
+                self.settings_hooks(hooks_config() if hook_rel in self.hashes else {})
+            # O que uma versão ou escolha anterior deixou e esta não usa mais.
+            for rel in sorted(set(self.old_hashes) - set(self.hashes)):
+                self.take_out(rel)
+            for rel in old_docs:
+                if rel not in self.docs and rel in {a["doc"] for a in AGENTS.values()}:
+                    self.doc_block(rel, None)
+            for rel in old_mcp:
+                if rel not in mcp_entries and rel in {a.get("mcp") for a in AGENTS.values()}:
+                    self.json_entry(rel, "mcp" if rel == "opencode.json" else "mcpServers", None)
+            done = True
+        finally:
+            if not done:
+                self.hashes = {**self.old_hashes, **self.hashes}
+                mcp_entries = {**old_mcp, **mcp_entries}
+                self.docs = sorted({*old_docs, *self.docs})
+            self.save_state(**choices, mcp_entries=mcp_entries)
+
+    def remove(self) -> int:
+        if not self.state:
+            print("    Nada para remover (.meshmind-skills/install.json não encontrado ou ilegível).")
+            return 1 if self.broken_state else 0
+        for rel in self.state.get("installed_paths") or []:
+            self.take_out(str(rel))
+        for spec in AGENTS.values():
+            if spec["doc"] in (self.state.get("instruction_files") or []):
+                self.doc_block(spec["doc"], None)
+        for rel in self.state.get("mcp_entries") or {}:
+            if rel in {a.get("mcp") for a in AGENTS.values()}:
+                self.json_entry(rel, "mcp" if rel == "opencode.json" else "mcpServers", None)
+        if (self.target / CLAUDE_SETTINGS).is_file():
+            self.settings_hooks({})
+        if not self.dry:
+            for name in (INSTALL_JSON, "hooks-state.json", ".gitignore"):
+                (self.state_dir / name).unlink(missing_ok=True)
+            if self.state_dir.is_dir() and not any(self.state_dir.iterdir()):
+                self.state_dir.rmdir()
+        return 0
+
+    def check(self) -> int:
+        if not self.state:
+            print("    [FALTA] nenhuma instalação registrada nesta pasta")
+            return 1
+        print(f"    Instalação registrada: v{self.state.get('version')} para {', '.join(self.state.get('agents', []))}")
+        problems = 0
+
+        def look(ok: bool, good: str, bad: str) -> None:
+            nonlocal problems
+            problems += not ok
+            print(f"    [{'OK' if ok else 'FALTA'}] {good if ok else bad}")
+
+        for rel in self.state.get("installed_paths") or []:
+            path = self.inside(str(rel))
+            if path is None or not path.exists():
+                look(False, "", f"{rel} sumiu")
+            else:
+                look(dir_digest(path) == self.old_hashes.get(rel), str(rel), f"{rel} foi alterado")
+        for rel in self.state.get("instruction_files") or []:
+            path = self.target / rel
+            look(path.is_file() and BEGIN_MARK in read_text(path)[0], f"bloco em {rel}", f"bloco do MeshMind sumiu de {rel}")
+        for rel in self.state.get("mcp_entries") or {}:
+            data = read_json(self.target / rel)
+            section = data.get("mcp" if rel == "opencode.json" else "mcpServers") or {}
+            look(MCP_NAME in section, f"servidor MCP em {rel}", f"servidor MCP sumiu de {rel}")
+        hook_rel = f"{AGENTS['claude']['hooks']}/{HOOK_FILE}"
+        if hook_rel in (self.state.get("installed_paths") or []):
+            settings = json.dumps(read_json(self.target / CLAUDE_SETTINGS).get("hooks", {}))
+            look(HOOK_FILE in settings, f"hooks em {CLAUDE_SETTINGS}", f"hooks sumiram de {CLAUDE_SETTINGS}")
+        if self.state.get("version") != VERSION:
+            print(f"    [NOTA] este instalador é da v{VERSION}: rode sem --conferir para atualizar")
+        return 1 if problems else 0
 
 
-def install_missing_dependencies(
-    target: pathlib.Path,
-    *,
-    dry_run: bool,
-    with_mcp: bool = False,
-    with_open3d: bool = False,
-    with_blender: bool = False,
-    with_gltf_validator: bool = False,
-) -> None:
-    """Install missing core/QA dependencies automatically when possible."""
-    missing = detect_missing_deps(target)
-    need_python_qa = any(missing.get(k, True) for k in ("trimesh", "numpy", "scipy"))
-    need_gltf = with_gltf_validator or (missing.get("gltf-validator", False) and not missing.get("npx", True))
-    need_setup = need_python_qa or need_gltf or with_mcp or with_open3d or with_blender
+# ---------------------------------------------------------------- dependências
 
-    if not need_setup:
-        print("==> Todas as dependências automáticas já estão instaladas.")
+
+def venv_python(base: pathlib.Path) -> pathlib.Path | None:
+    for rel in (".venv/bin/python", ".venv/Scripts/python.exe"):
+        if (base / rel).is_file():
+            return base / rel
+    return None
+
+
+def setup_clone(args: argparse.Namespace) -> None:
+    """Prepara o ambiente de quem desenvolve o MeshMind. Em outro projeto o uvx cuida disso."""
+    flags = [f"--{name}" for name in ("with-mcp", "with-open3d", "with-blender", "with-gltf-validator") if getattr(args, name.replace("-", "_"))]
+    if not (args.install_deps or flags):
         return
-
-    setup_cmd = [str(SETUP_ENV)]
-    if with_mcp:
-        setup_cmd.append("--with-mcp")
-    if with_open3d:
-        setup_cmd.append("--with-open3d")
-    if with_blender:
-        setup_cmd.append("--with-blender")
-    if need_gltf:
-        setup_cmd.append("--with-gltf-validator")
-
-    # Never install a temporary .venv inside the extracted /tmp release archive.
-    if target != ROOT and not (target / "pyproject.toml").is_file():
-        if need_gltf and not dry_run and not missing.get("npx", True):
-            print("==> Instalando gltf-validator (npm global)")
-            subprocess.run(["npm", "install", "-g", "gltf-validator"], check=False)
-        if need_python_qa:
-            print("    [NOTA] Para instalar o ambiente Python completo (.venv) do MeshMind, clone o repositório e rode: sh install.sh --install-deps")
+    if not is_clone():
+        print("    [AVISO] --install-deps e --with-* preparam um clone do MeshMind; aqui não têm efeito.")
         return
+    if os.name == "nt":
+        print('    [NOTA] No Windows, dentro do clone: uv venv && uv pip install -e ".[qa,dev]"')
+        return
+    command = ["bash", str(SETUP_ENV), *flags]
+    print(f"==> {' '.join(command)}")
+    if not args.simular and subprocess.run(command, check=False).returncode != 0:
+        print("    [AVISO] setup_env.sh terminou com erro; veja a saída acima.")
 
-    print(f"==> Instalando dependências que faltam: {' '.join(setup_cmd)}")
-    if not dry_run:
-        if SETUP_ENV.is_file() and (ROOT / "pyproject.toml").is_file():
-            res = subprocess.run(setup_cmd, check=False)
-            if res.returncode != 0:
-                print("    [AVISO] setup_env.sh retornou erro; verifique a saída acima.")
-        else:
-            print("    [AVISO] setup_env.sh/pyproject.toml não encontrado neste pacote.")
 
-    still_missing = detect_missing_deps(target) if not dry_run else missing
-    if still_missing.get("blender"):
-        print("    [NOTA] Blender não encontrado: instale Blender 5.2+ LTS ou defina BLENDER_BIN.")
-    if still_missing.get("sculta"):
-        print("    [NOTA] sculta CLI opcional não encontrado (fallback: npx -y sculta-3d).")
-def print_dependencies(venv_root: pathlib.Path | None = None) -> None:
-    print("==> Dependências das skills")
-    missing = detect_missing_deps(venv_root)
-    base = venv_root or ROOT
-    py_bin = base / ".venv" / "bin" / "python"
-    py_ver = sys.version.split()[0]
-    if py_bin.is_file():
-        res = subprocess.run([str(py_bin), "-c", "import sys; print(sys.version.split()[0])"], capture_output=True, text=True, check=False)
-        if res.returncode == 0 and res.stdout.strip():
-            py_ver = res.stdout.strip()
-    print(f"    [OK] python ({py_ver})")
-    for pkg in ("trimesh", "numpy", "scipy"):
-        print(f"    [{'OK' if not missing.get(pkg, True) else 'FALTA'}] py:{pkg}")
-    for pkg, note in (("open3d", "opcional — Hausdorff acelerado"), ("mcp", "opcional — SDK externo")):
-        print(f"    [{'OK' if not missing.get(pkg, True) else 'OPCIONAL'}] py:{pkg} ({note})")
-    blender_bin = shutil.which("blender")
-    print(f"    [{'OK' if blender_bin else 'FALTA'}] blender ({blender_bin or 'instale Blender 5.2+ LTS'})")
-    gv_bin = shutil.which("gltf-validator")
-    gv_npm = _has_gltf_validator_npm()
-    if gv_bin:
-        print(f"    [OK] gltf-validator ({gv_bin})")
-    elif gv_npm:
-        print("    [OK] gltf-validator (pacote npm global instalado)")
-    else:
-        print("    [OPCIONAL] gltf-validator (QA extra)")
-    sculta_bin = shutil.which("sculta")
-    npx_bin = shutil.which("npx")
-    if sculta_bin:
-        print(f"    [OK] sculta ({sculta_bin})")
-    elif npx_bin:
-        print("    [OK] sculta (via fallback npx -y sculta-3d)")
-    else:
-        print("    [OPCIONAL] sculta (instale sculta v0.6.0+ ou Node/npx)")
-    print(f"    [{'OK' if npx_bin else 'OPCIONAL'}] npx ({npx_bin or 'para sculta-3d / gltf-validator'})")
+def find_blender() -> str | None:
+    """A mesma busca do servidor, sem copiar a lista de lugares."""
+    path = ROOT / "src" / "meshmind" / "blender_bridge.py"
+    if not path.is_file():
+        return shutil.which("blender")
+    sys.path.insert(0, str(ROOT / "src"))
+    try:
+        from meshmind.blender_bridge import find_blender_executable
+
+        return find_blender_executable()
+    finally:
+        sys.path.pop(0)
+
+
+def print_dependencies(target: pathlib.Path) -> None:
+    print("==> Dependências")
+
+    def line(ok: bool, name: str, good: str, bad: str, *, optional: bool = False) -> None:
+        print(f"    [{'OK' if ok else 'OPCIONAL' if optional else 'FALTA'}] {name} ({good if ok else bad})")
+
+    blender = find_blender()
+    line(bool(blender), "blender", str(blender), "instale o Blender 5.2 LTS ou defina BLENDER_BIN")
+    uvx = shutil.which("uvx")
+    line(bool(uvx), "uvx", str(uvx), "vem com o uv; roda o servidor MCP e os hooks")
+    sculta = shutil.which("sculta") or shutil.which("npx")
+    line(bool(sculta), "sculta", str(sculta), "instale o Node.js, que traz o npx, ou o sculta 0.6.0+", optional=True)
+    if target == ROOT:
+        python = venv_python(ROOT)
+        for package in ("trimesh", "numpy", "scipy"):
+            if python:
+                probe = f"import importlib.util,sys;sys.exit(importlib.util.find_spec('{package}') is None)"
+                ok = subprocess.run([str(python), "-c", probe], check=False).returncode == 0
+            else:
+                ok = importlib.util.find_spec(package) is not None
+            line(ok, f"py:{package}", "ambiente do clone", "rode com --install-deps")
+
+
+# ---------------------------------------------------------------- linha de comando
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Instalador do MeshMind: skills, rule, subagentes, hooks e MCP.")
+    parser.add_argument("target", nargs="?", default=".", help="Pasta do projeto (padrão: pasta atual).")
+    parser.add_argument("--para", type=parse_agents, help="Agentes: claude, opencode, agy ou todos.")
+    parser.add_argument("--simular", action="store_true", help="Mostra o que faria, sem alterar arquivos.")
+    parser.add_argument("--conferir", action="store_true", help="Confere os arquivos instalados. Sai com 1 se faltar algo.")
+    parser.add_argument("--remover", action="store_true", help="Desfaz a instalação; o que você editou fica em previous/.")
+    parser.add_argument("--forcar", action="store_true", help="Troca também arquivos seus de mesmo nome, guardando cópia.")
+    for name, what in (("rules", "a rule"), ("agentes", "os subagentes"), ("hooks", "os hooks do Claude Code"), ("mcp", "o servidor MCP")):
+        group = parser.add_mutually_exclusive_group()
+        group.add_argument(f"--com-{name}", dest=f"use_{name}", action="store_true", default=None, help=f"Instala {what} (padrão).")
+        group.add_argument(f"--sem-{name}", dest=f"use_{name}", action="store_false", help=f"Não instala {what}.")
+    parser.add_argument("--sim", action="store_true", help="Aceito por compatibilidade: o instalador não faz perguntas.")
+    parser.add_argument("--sem-deps", action="store_true", help="Aceito por compatibilidade: nada é instalado sem pedir.")
+    parser.add_argument("--install-deps", action="store_true", help="Em um clone: prepara a .venv de desenvolvimento.")
+    parser.add_argument("--with-mcp", action="store_true", help="Em um clone: também o SDK `mcp`.")
+    parser.add_argument("--with-open3d", action="store_true", help="Em um clone: também o open3d.")
+    parser.add_argument("--with-blender", action="store_true", help="Em um clone: também o Blender (MESHMIND_BLENDER_URL).")
+    parser.add_argument("--with-gltf-validator", action="store_true", help="Em um clone: também o gltf-validator (npm global).")
+    return parser
+
+
+def run(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    target = pathlib.Path(args.target).expanduser().resolve()
+    if not target.is_dir():
+        raise InstallError(f"A pasta {target} não existe.")
+    if target == pathlib.Path.home().resolve():
+        raise InstallError("Esta é a sua pasta pessoal. Entre na pasta do projeto e rode de novo.")
+    if target != ROOT and (target / "src" / "meshmind").is_dir() and (target / ".agents" / "skills").is_dir():
+        raise InstallError(
+            "Esta pasta é um clone do próprio MeshMind. Para preparar o ambiente dele: "
+            "MESHMIND_VERSAO=local sh install.sh --install-deps"
+        )
+
+    print(f"==> MeshMind v{VERSION} (destino: {target})")
+    for skill in list_source_skills():
+        parse_frontmatter(skill / "SKILL.md", ("name", "description"))
+    installer = Installer(target, dry_run=args.simular, force=args.forcar)
+
+    if args.conferir:
+        code = 0 if target == ROOT else installer.check()
+        print_dependencies(target)
+        return code
+    if args.remover:
+        return installer.remove()
+
+    setup_clone(args)
+    if target == ROOT and not args.para:
+        print("    Clone do MeshMind: skills e rules já estão em .agents/.")
+        print_dependencies(target)
+        return 0
+
+    state = installer.state
+    agents = args.para or [a for a in state.get("agents") or [] if a in AGENTS] or detect_agents(target)
+
+    def choice(flag: bool | None, key: str) -> bool:
+        return flag if flag is not None else bool(state.get(key, True))
+
+    print(f"    Agentes: {', '.join(AGENTS[a]['label'] for a in agents)}{' | simulação' if args.simular else ''}")
+    installer.install(
+        agents,
+        rules=choice(args.use_rules, "include_rules"),
+        subagents=choice(args.use_agentes, "include_agents"),
+        hooks=choice(args.use_hooks, "include_hooks"),
+        mcp=choice(args.use_mcp, "include_mcp"),
+    )
+    if "agy" in agents:
+        print("    [NOTA] No Antigravity o servidor MCP é ligado à mão, no mcp_config.json:")
+        print("           " + json.dumps({"mcpServers": {MCP_NAME: mcp_entry("agy")}}))
+    print_dependencies(target)
+    print("==> Concluído. Abra o agente de novo nesta pasta para ele ler o que entrou.")
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Instalador de skills e rules do MeshMind.")
-    parser.add_argument("target", nargs="?", default=str(pathlib.Path.cwd()), help="Pasta do projeto destino (padrão: pasta atual).")
-    parser.add_argument("--para", type=parse_agents, help="Agentes: claude, opencode, agy ou todos.")
-    parser.add_argument("--simular", action="store_true", help="Mostra o que faria, sem alterar arquivos.")
-    parser.add_argument("--conferir", action="store_true", help="Valida skills/rules e dependências.")
-    parser.add_argument("--remover", action="store_true", help="Desfaz a instalação na pasta destino.")
-    parser.add_argument("--sem-rules", action="store_true", help="Não copia as rules.")
-    parser.add_argument("--com-rules", action="store_true", help="Força cópia das rules.")
-    parser.add_argument("--sim", action="store_true", help="Modo não interativo.")
-    parser.add_argument("--install-deps", action="store_true", help="Força execução de scripts/setup_env.sh.")
-    parser.add_argument("--sem-deps", action="store_true", help="Não tenta instalar dependências automaticamente.")
-    parser.add_argument("--with-mcp", action="store_true")
-    parser.add_argument("--with-open3d", action="store_true")
-    parser.add_argument("--with-blender", action="store_true")
-    parser.add_argument("--with-gltf-validator", action="store_true")
-    args = parser.parse_args(argv)
-
-    target = pathlib.Path(args.target).resolve()
-    state_dir = target / STATE_DIR_NAME
-    state_file = state_dir / INSTALL_JSON
-
-    rules = list_source_rules()
-    skills = list_source_skills()
-
-    print(f"==> MeshMind Skills Installer v{VERSION} (destino: {target})")
-    for rule in rules:
-        check_frontmatter(rule, ("description",))
-    for skill in skills:
-        check_frontmatter(skill / "SKILL.md", ("name", "description"))
-    print(f"    Origem válida: {len(rules)} rule(s), {len(skills)} skill(s).")
-
-    if args.conferir:
-        if state_file.is_file():
-            state = json.loads(state_file.read_text(encoding="utf-8"))
-            print(f"    Instalação registrada: v{state.get('version')} para {', '.join(state.get('agents', []))}")
-        else:
-            print("    Nenhuma instalação externa registrada (.meshmind-skills/install.json ausente).")
-        print_dependencies(target)
-        return 0
-
-    if not args.remover and not args.sem_deps:
-        install_missing_dependencies(
-            target,
-            dry_run=args.simular,
-            with_mcp=args.with_mcp,
-            with_open3d=args.with_open3d,
-            with_blender=args.with_blender,
-            with_gltf_validator=args.with_gltf_validator,
-        )
-
-    prev_state: dict = json.loads(state_file.read_text(encoding="utf-8")) if state_file.is_file() else {}
-    if args.remover:
-        if not prev_state:
-            print("    Nada para remover (.meshmind-skills/install.json não encontrado).")
-            return 0
-        for rel in prev_state.get("installed_paths", []):
-            p = target / rel
-            if p.exists():
-                print(f"    [REMOVER] {rel}")
-                if not args.simular:
-                    shutil.rmtree(p) if p.is_dir() else p.unlink()
-        for doc in prev_state.get("instruction_files", []):
-            if remove_instruction_block(target / doc, dry_run=args.simular):
-                print(f"    [LIMPO] bloco MeshMind em {doc}")
-        if not args.simular and state_file.is_file():
-            state_file.unlink()
-        return 0
-
-    chosen_agents = args.para or prev_state.get("agents") or detect_agents(target)
-    include_rules = True if args.com_rules else (False if args.sem_rules else prev_state.get("include_rules", True))
-
-    if target == ROOT and not args.para:
-        print("    Modo workspace local (skills e rules já residem em .agents/).")
-        print_dependencies(target)
-        return 0
-
-    print(f"    Agentes selecionados: {', '.join(chosen_agents)} | rules: {include_rules} | simular: {args.simular}")
-    prev_hashes: dict[str, str] = prev_state.get("hashes", {})
-    new_hashes: dict[str, str] = {}
-    installed_paths: list[str] = []
-    instruction_files: list[str] = []
-    block = build_instruction_block(skills)
-
-    seen_skills_dirs: set[str] = set()
-    seen_rules_dirs: set[str] = set()
-    seen_docs: set[str] = set()
-
-    for agent_key in chosen_agents:
-        _, skills_rel, rules_rel, doc_rel = AGENTS[agent_key]
-
-        if skills_rel not in seen_skills_dirs:
-            seen_skills_dirs.add(skills_rel)
-            dest_root = target / skills_rel
-            if not args.simular:
-                dest_root.mkdir(parents=True, exist_ok=True)
-            for skill in skills:
-                dest = dest_root / skill.name
-                rel = str(dest.relative_to(target))
-                if dest.resolve() == skill.resolve():
-                    print(f"    [ORIGEM] {rel}")
-                    continue
-                if backup_if_modified(dest, prev_hashes.get(rel), state_dir, dry_run=args.simular):
-                    print(f"    [BACKUP] {rel} (editado localmente)")
-                if not args.simular:
-                    if dest.exists():
-                        shutil.rmtree(dest)
-                    shutil.copytree(skill, dest, ignore=shutil.ignore_patterns("__pycache__"))
-                new_hashes[rel] = dir_digest(skill)
-                installed_paths.append(rel)
-                print(f"    [OK] skill -> {rel}")
-
-        if include_rules and rules_rel not in seen_rules_dirs:
-            seen_rules_dirs.add(rules_rel)
-            dest_root = target / rules_rel
-            if not args.simular:
-                dest_root.mkdir(parents=True, exist_ok=True)
-            for rule in rules:
-                dest = dest_root / rule.name
-                rel = str(dest.relative_to(target))
-                if dest.resolve() == rule.resolve():
-                    print(f"    [ORIGEM] {rel}")
-                    continue
-                if backup_if_modified(dest, prev_hashes.get(rel), state_dir, dry_run=args.simular):
-                    print(f"    [BACKUP] {rel} (editado localmente)")
-                if not args.simular:
-                    shutil.copy2(rule, dest)
-                new_hashes[rel] = dir_digest(rule)
-                installed_paths.append(rel)
-                print(f"    [OK] rule  -> {rel}")
-
-        if doc_rel not in seen_docs:
-            seen_docs.add(doc_rel)
-            action = update_instruction_file(target / doc_rel, block, dry_run=args.simular)
-            instruction_files.append(doc_rel)
-            print(f"    [OK] {doc_rel} ({action})")
-
-    if not args.simular:
-        state_dir.mkdir(parents=True, exist_ok=True)
-        state = {
-            "version": VERSION,
-            "agents": chosen_agents,
-            "include_rules": include_rules,
-            "installed_paths": installed_paths,
-            "instruction_files": instruction_files,
-            "hashes": new_hashes,
-            "updated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-        }
-        state_file.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
-
-    print_dependencies(target)
-    print("==> Concluído.")
-    return 0
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+    try:
+        return run(argv)
+    except InstallError as exc:
+        print(f"Erro: {exc}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

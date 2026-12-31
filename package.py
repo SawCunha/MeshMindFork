@@ -19,6 +19,7 @@ Falha se VERSION não tiver seção correspondente em CHANGELOG.md.
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import io
 import pathlib
@@ -33,6 +34,7 @@ VERSION = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
 
 INCLUDED_ITEMS = [
     "README.md",
+    "MESHMIND.md",
     "CHANGELOG.md",
     "LICENSE",
     "NOTICE",
@@ -93,7 +95,10 @@ def main() -> int:
 
     with (
         zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf,
-        tarfile.open(tar_path, "w:gz") as tf,
+        # Sem data no cabeçalho: o mesmo conteúdo gera sempre o mesmo hash.
+        tar_path.open("wb") as raw,
+        gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as gz,
+        tarfile.open(fileobj=gz, mode="w") as tf,
     ):
         for file_path, arc_name in entries:
             data = file_path.read_bytes()
