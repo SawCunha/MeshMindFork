@@ -29,50 +29,33 @@ O **MeshMind** adota uma **arquitetura híbrida** orquestrada por um servidor **
 
 ---
 
-## Instalação, Uso Rápido e Atualização
+## Instalar
 
-### 1. Instalar o ambiente e dependências
+Precisa só de **git** (o instalador cuida do `uv` e do Python `>= 3.11`).
+
+**Linux e macOS**
+
 ```bash
-./scripts/setup_env.sh --with-gltf-validator
-# Opções extras: --with-mcp | --with-open3d | --with-blender | --all
+git clone https://github.com/mateus-fraga/MeshMind.git && cd MeshMind && sh install.sh --install-deps
 ```
 
-Verificar ambiente e rodar testes:
-```bash
-.venv/bin/meshmind doctor
-.venv/bin/pytest -v
+**Windows (PowerShell)**
+
+```powershell
+git clone https://github.com/mateus-fraga/MeshMind.git; cd MeshMind; .\install.ps1 --install-deps
 ```
 
-### 2. Instalar as skills e rules em um projeto
+Para instalar as skills e rules em **outro projeto**, passe a pasta e os agentes:
+
 ```bash
-# Validar skills/rules e checar dependências neste repositório
-./scripts/install_skills.sh --conferir
-
-# Instalar em outro projeto (Claude Code, OpenCode e/ou Antigravity)
-./scripts/install_skills.sh /caminho/do/projeto --para claude,opencode,agy
-
-# Simular sem alterar arquivos
-./scripts/install_skills.sh /caminho/do/projeto --para agy --simular
-
-# Desfazer a instalação
-./scripts/install_skills.sh /caminho/do/projeto --remover
+sh install.sh /caminho/do/projeto --para claude,opencode,agy
 ```
 
-### 3. Como atualizar
-```bash
-# 1. Baixar as novidades do repositório
-git pull
+**Para atualizar, rode o mesmo comando.** Ele lembra as escolhas em `.meshmind-skills/install.json` e faz backup automático de edições locais em `.meshmind-skills/previous/`.
 
-# 2. Atualizar o ambiente Python/dependências
-./scripts/setup_env.sh --with-gltf-validator
+Outros jeitos e detalhes: [instalação em detalhe](docs/installation.md) · [opções do instalador](docs/installation.md#opções) · [conectar MCP no Antigravity](examples/mcp_config.json)
 
-# 3. Atualizar as skills e rules no projeto destino (lembra as escolhas anteriores)
-./scripts/install_skills.sh /caminho/do/projeto
-```
-> **Edições locais preservadas:** ao atualizar skills ou rules que você modificou localmente, o instalador salva a versão anterior automaticamente em `.meshmind-skills/previous/` antes de atualizar.
-
-### 4. Conectar o servidor MCP no Antigravity IDE
-Copie o exemplo em [examples/mcp_config.json](./examples/mcp_config.json) para o seu `mcp_config.json` (ajustando o caminho do `.venv/bin/meshmind` se necessário).
+*(Os scripts `install.sh` e `install.ps1` já estão preparados para uso via `curl`/`irm` quando houver release publicada em GitHub Releases.)*
 
 ---
 
