@@ -1,69 +1,71 @@
 ---
 name: blender-pipeline-games-pc
-description: Runbook completo do pipeline games_pc do MeshMind (briefing detalhado → Sculta como base hard-surface → Blender 5.x finalize/repair/retopo/LODs/UV/bake ORM → preview 3D real → Quality Gate → export .blend + GLB/FBX com round-trip e .provenance.json).
+description: Builds, repairs, bakes, validates and exports game-ready 3D props with Blender 5.x and the MeshMind MCP server, from a short brief to a .blend plus GLB or FBX with UVs, PBR and ORM textures, LODs, preview renders and a quality report, showing the shape to the user for approval along the way. Use when the user asks to model, generate or create a 3D prop, piece of furniture, door, crate, weapon or modular piece for a game, or to fix, clean, decimate, unwrap, bake, add LODs to, validate or re-export an existing mesh (.blend, .glb, .fbx, .obj, .stl), even if MeshMind is not mentioned. Not for Unity import settings, Mask Maps, lightmaps or Avatars (unity-asset-export), skeletons, skin weights or rig checks (rigging-qa-blender), 3D printing, renders or films, or for choosing an art style.
 ---
 
-# Pipeline `games_pc` (MeshMind + Blender 5.x)
+# Game-ready props with MeshMind
 
-Use esta skill sempre que gerar, finalizar, validar ou exportar um prop/asset 3D no perfil **`games_pc`**.
+Goal: one asset that looks like what the user asked for and that an engine can use as it is. Answer in the language of the user.
 
-## Dependências
-- **Obrigatórias:** `blender` (5.2/5.3 LTS — em Linux/Snap verificar `command -v blender || ls /snap/bin/blender`), `.venv` criado via `./scripts/setup_env.sh`.
-- **Recomendadas:** `trimesh`, `numpy`, `scipy` (extra `qa`), `gltf-validator`.
-- **Preferencial para malha base *hard-surface*:** `sculta` `v0.6.0+` (MIT) ou `npx -y sculta-3d`.
+UV and bake are slow and have to be redone when the shape changes. So the shape is approved first, on a preview that takes seconds.
 
-## Passo 0 — Briefing obrigatório (antes de modelar)
+## 1. Check the tools
 
-Se o pedido do usuário não especificar detalhes essenciais, **faça perguntas curtas e objetivas antes de gerar o modelo**:
-- **Dimensões reais em metros** (largura × altura × profundidade).
-- **Estilo visual** (realista, estilizado, low-poly, modular).
-- **Materiais e cores principais** (ex.: madeira escura, metal escovado, desgaste).
-- **Detalhes funcionais / peças** (ex.: no caso de uma porta: batente, dobradiças, tipo/lado/altura da maçaneta, formato dos vãos).
-- **Categoria `games_pc` e resolução de textura** (`prop_small`, `prop_medium`, `hero_prop`; `512` / `1024` / `2048`).
+Call `meshmind:blender_status` and `meshmind:sculta_status`.
 
-Só pule este passo se o usuário já tiver especificado esses pontos ou disser explicitamente para assumir defaults.
+- **No `meshmind` tools?** This pipeline runs on the MCP server. Say it is not connected and point to the installer (`--com-mcp`) or to "Ligar o servidor MCP" in `docs/installation.md` of the MeshMind repository. Do not replace it with a script of your own: the result would have no gate and no provenance.
+- **No Blender?** The shape stage still works with Sculta alone. Say that finishing needs Blender 5.2 LTS.
 
-## Sequência padrão (MCP MeshMind ou CLI)
+## 2. Brief
 
-1. **Verificar ambiente (sem fallback silencioso!):**
-   - Com MCP: chamar `blender_status` e `sculta_status`.
-   - Sem MCP: checar `command -v blender || ls /snap/bin/blender` e `command -v sculta || command -v npx`.
-   - **Proibido** substituir Blender/Sculta silenciosamente por script Python 2D improvisado. Se Blender ou Sculta estiverem bloqueados/ausentes, informe o erro e peça confirmação antes de usar alternativa.
-2. **Origem da malha base (Sculta *first-choice* para *hard-surface*):**
-   - **Props *hard-surface*/paramétricos (móveis, portas, caixas, peças mecânicas):** **priorize o Sculta**:
-     - Via MCP: `sculta_prototype_to_blender` (`strict=true`, `normalize_on_import=true`, `pivot="bottom_center"`).
-     - Via CLI (sem MCP): `npx -y sculta-3d eval --strict --out base.glb script.sculta` (e opcionalmente `--render preview_base.png` para validar a forma em 3D antes de finalizar no Blender).
-   - **Procedural nativo no Blender:** `scene_reset` + `mesh_create_primitive` + `mesh_apply_modifier` (quando Sculta não suportar a geometria ou o usuário pedir).
-   - **Importação externa:** `scene_import_mesh`.
-3. **Preparação e integridade (Blender 5.x):**
-   - `asset_normalize_transforms` (aplica escala/rotação, pivô em `Z = 0`).
-   - `mesh_repair` (`merge_distance=1e-4`, `dissolve_degenerate`, recalcular normais).
-   - Se acima do budget: `mesh_retopo` (`decimate` ou `voxel`) e `mesh_generate_lods` (`[1.0, 0.5, 0.25]`).
-4. **Materiais e UV:**
-   - `material_assign_pbr` (`Principled BSDF` v2 Metallic-Roughness).
-   - `uv_unwrap_and_pack` respeitando `texture_resolution` e `gutter_px` de `profiles/games_pc.json`.
-5. **Bake PBR/ORM (Cycles CPU):**
-   - `bake_pbr_maps` (`margin_type="ADJACENT_FACES"`, `edge_padding_px` proporcional à resolução).
-   - Confirmar geração de `_BC.png`, `_N.png`, `_AO.png`, `_R.png` e **`_ORM.png`** (`R=AO, G=Roughness, B=Metallic`).
-6. **Exportação (`.blend` + `GLB`/`FBX`) + Round-trip + Proveniência:**
-   - Salvar sempre o **`.blend` final** (para o usuário abrir com duplo clique / `File > Open` no Blender).
-   - `asset_export` (`format="glb"`, `roundtrip_verify=true`, `write_provenance=true`; informar `upstream_generator`/`upstream_script_sha256` se veio do Sculta).
-   - Se o objeto possuir **Shape Keys**, `export_apply` é desabilitado automaticamente.
-7. **Quality Gate:**
-   - `asset_validate` (`profile="games_pc"`, categoria adequada, `glb_path`).
-   - Corrigir qualquer issue com `severity == "error"` antes de concluir.
-8. **Entrega visual obrigatória ("fresh eye"):**
-   - Gerar `render_preview_views` em `mode="lit"` (45°, 135°, 225°, 315°) e, para auditar faces invertidas/normais, `mode="culling_magenta"` / `mode="normals"`.
-   - **Abrir/exibir as imagens de preview** na resposta final junto com tabela resumida (dimensões, tris, materiais, status do Quality Gate) e links clicáveis para `.blend`, `.glb`, texturas e `.provenance.json`.
-   - Informar explicitamente ao usuário como abrir o `.glb` no Blender: **`File > Import > glTF 2.0 (.glb/.gltf)`** (e não `File > Open`, que só abre `.blend`).
+Read `references/brief-defaults.md` and fill in every item with what the user said or with the default. Ask only what would change the shape, in one message, at most 3 questions, each with a suggested answer. Then state the assumptions in 2 or 3 lines and start.
 
-## Referência rápida de Import / Export no Blender 5.x
+An existing mesh skips to step 4: import it with `meshmind:scene_import_mesh` (`normalize_on_import: true`) and ask where it came from, because the license goes into the record at export.
 
-| Formato | Import (`bpy.ops`) | Export (`bpy.ops`) | Observação |
-| :--- | :--- | :--- | :--- |
-| **`.glb` / `.gltf`** | `bpy.ops.import_scene.gltf(filepath=...)` | `bpy.ops.export_scene.gltf(filepath=..., export_format="GLB", export_yup=True)` | Requer add-on nativo `io_scene_gltf2` habilitado. **Nunca** use `File > Open` para `.glb`. |
-| **`.fbx`** | `bpy.ops.import_scene.fbx(filepath=...)` | `bpy.ops.export_scene.fbx(filepath=...)` | Útil para Unity/Unreal. |
-| **`.obj`** | `bpy.ops.wm.obj_import(filepath=...)` | `bpy.ops.wm.obj_export(filepath=...)` | Substituiu `import_scene.obj` no Blender 4.0+. |
-| **`.stl`** | `bpy.ops.wm.stl_import(filepath=...)` | `bpy.ops.wm.stl_export(filepath=...)` | Substituiu `import_mesh.stl` no Blender 4.2+. |
-| **`.ply`** | `bpy.ops.wm.ply_import(filepath=...)` | `bpy.ops.wm.ply_export(filepath=...)` | Cores por vértice. |
-| **`.usd`** | `bpy.ops.wm.usd_import(filepath=...)` | `bpy.ops.wm.usd_export(filepath=...)` | Pipelines VFX/USD. |
+## 3. Shape rounds
+
+Hard-surface objects (furniture, doors, crates, weapons, machines) start in Sculta. Read `references/shape-rounds.md` before writing the script. For what Sculta cannot describe, use `meshmind:mesh_create_primitive` with `dimensions` plus `meshmind:mesh_apply_modifier`, and preview with `meshmind:render_preview_views` in `clay` mode.
+
+1. Write `<name>.sculta` and call `meshmind:sculta_preview`.
+2. Open the PNG and check it with `references/preview-review.md`. Read `warnings`: a list of meshes left out of the scene is a missing part.
+3. **Show the picture to the user**, with the measures and the assumptions, and ask: is the shape approved, or what changes?
+4. Changes? Edit the script, write the next picture under a new name (`_r2`, `_r3`) and show it beside the previous one.
+
+Stop here until the user approves. After 3 rounds without approval, go back to the brief: something in it is still unsaid. When the user said to go straight to the end, or nobody is there to answer, do one round by yourself and say so at the end.
+
+## 4. Finish in Blender
+
+Every tool reads `blend_in` and writes `blend_out`. Pass both, with the same path, to keep working on one file. Without `blend_out` nothing is saved; without `blend_in` the scene starts empty.
+
+1. `meshmind:sculta_prototype_to_blender`: brings every part, in place, with the pivot at the base. Moving parts (a door in its frame, a drawer): `scope: "parts"`.
+2. `meshmind:mesh_join` with the final name (`SM_CoffeeTable`). Parts joined share one atlas and one material. Leave out the parts that move and treat each as its own asset.
+3. `meshmind:mesh_repair` with `triangulate: true`. It also welds what the import split at UV seams.
+4. Over the budget? `meshmind:mesh_retopo` with `target_tris`.
+5. Materials: Sculta brings its own. To change one, call `meshmind:material_assign_pbr` with the name it already has.
+6. `meshmind:uv_unwrap_and_pack` with the texture size and the `gutter` from the profile.
+7. `meshmind:bake_pbr_maps`. It covers all materials and connects the maps. Detail from a denser mesh goes in `high_object`.
+8. `meshmind:render_preview_views` in `lit` and in `culling_magenta`. Open both contact sheets.
+
+**Second stop:** show the `lit` sheet to the user before exporting, unless they asked to go straight to the end.
+
+9. `meshmind:mesh_generate_lods` last. The levels copy the UVs and the material, so LODs made earlier cannot share the texture.
+
+## 5. Export and validate
+
+1. `meshmind:asset_export`. GLB carries LOD0 only, because glTF has no LOD switch; FBX carries every level, but not the ORM map, which goes beside it as a file. Meshes from outside need `license_id`.
+2. `meshmind:asset_validate` with `blend_in`, `category` and `glb_path`.
+3. An error? Fix the cause, export and validate again, until it passes. Never change the category or a limit to make it pass. A warning is a decision: fix it or explain it.
+
+## 6. Deliver
+
+Before showing it as ready, have someone who did not make it look at it: the `asset-reviewer` subagent, if there is one, with only the pictures and the brief. Without subagents, go through `references/preview-review.md` again.
+
+Then give the user: the contact sheet, the files, and a short table with dimensions, triangles per LOD, materials, texture size and the gate result. Name what was **not** checked (`metrics.checks_not_run`) and that nobody has opened it in the engine yet. A `.glb` opens in Blender with File > Import, not with File > Open.
+
+## References
+
+- `references/brief-defaults.md`: what to decide and the default of each item
+- `references/shape-rounds.md`: Sculta scripts, materials and what gets left out
+- `references/preview-review.md`: what to look for in each view
+- `references/games-pc-standard.md`: budgets, UV, PBR and names; read it when the gate complains
+- `scripts/check_glb.py`: measures a GLB without Blender: `uv run scripts/check_glb.py file.glb`

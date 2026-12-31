@@ -1,39 +1,39 @@
 ---
 name: rigging-qa-blender
-description: Checklist de auditoria e boas práticas de game rig no Blender 5.x (DEF-/ORG-/MCH-/CTL_, Bone Collections, Slotted Actions, bone roll, pole angles IK, drivers e skin weights <= 4).
+description: Guides a manual audit of a game character rig in Blender 5.x and reports each problem with its bone, vertex group or action, covering unapplied transforms, deform bone hierarchy, bone roll, left and right symmetry, unweighted vertices, more than 4 influences, broken constraints and drivers, IK flips, slotted actions and shape keys. Use when the user asks to check, review or debug an armature, rig, skinning or weight painting, says that a mesh deforms badly, that a knee or elbow flips, that vertices stay behind or that an animation breaks after export, or before exporting a rigged character to an engine. Not for static props (blender-pipeline-games-pc), mapping the Humanoid Avatar inside Unity (unity-asset-export), animating a character, or generating a rig automatically from a mesh.
 ---
 
-# Rigging QA no Blender 5.x (Games)
+# Checking a game rig in Blender
 
-Use esta skill ao criar, inspecionar ou validar personagens, *armatures*, *skin weights* e animações no **MeshMind**.
+Goal: a list of what is wrong, where, and how to fix it. Answer in the language of the user.
 
-## Dependências
-- **Obrigatórias:** `blender` (5.2/5.3 LTS, worker *headless*).
-- **Opcional (Fase 2):** `UniRig` (`MIT`, código e pesos) em subprocesso isolado (NVIDIA CUDA ≥ 8 GB VRAM) — nunca commitar pesos no repositório.
+This is a **manual** audit. The MeshMind tools show transforms and names (`meshmind:scene_inspect`) but do not read bones, weights or constraints. For those, the user looks in Blender with the steps in `references/checks.md`, or allows `meshmind:blender_exec_python`, which is off by default. Never report as checked something that nobody looked at.
 
-## Checklist de Auditoria (Clean-Room)
+## Steps
 
-1. **Segurança e carregamento:**
-   - Abrir `.blend` externos com `--disable-autoexec` (`-Y`) primeiro.
-   - Auditar se há *registered text blocks* ou *drivers* com expressões Python completas (separar de *Simple Expressions*) antes de habilitar execução confiável.
-2. **Hierarquia e APIs Blender 4.x/5.x:**
-   - Usar **Bone Collections** (`armature.collections`), nunca `bone_groups`/layers legados.
-   - Em animações Blender 4.4+/5.x, auditar **Slotted Actions** (uma Action pode ter múltiplos slots para rig, *shape keys* e materiais).
-   - Separar papéis de ossos por prefixo: **`DEF-`** (deformação, exportado), **`ORG-`** (estrutural), **`MCH-`** (mecanismos internos), **`CTL_`** (controles).
-   - Apenas ossos `DEF-` devem deformar a malha / carregar grupos de vértices.
-3. **Transforms, Roll e Simetria:**
-   - Malha e *armature* devem ter `Scale = (1, 1, 1)` e `Rotation = (0, 0, 0)` aplicados antes do *bind*.
-   - Alinhar controles raiz (`root`, `main`) aos eixos do mundo.
-   - Verificar *bone roll* consistente e simetria `.L`/`.R`.
-4. **IK, Constraints e Drivers:**
-   - Validar *pole angles* de IK para evitar inversão (*flip*) entre *rest pose* e *evaluated pose*.
-   - Checar constraints (`Action`, `Transform`, `IK`) para alvos ausentes, *frame ranges* quebrados ou espaços local/world inconsistentes.
-   - Fazer *refresh* do *depsgraph* ao auditar *drivers* para evitar falsos positivos.
-5. **Skin Weights e Shape Keys:**
-   - Garantir pesos normalizados e **máximo de 4 influências por vértice** (`max_influences_per_vertex = 4`).
-   - Detectar vértices sem peso, grupos de vértices órfãos e *vertex groups* zerados.
-   - Desativar `Apply Modifiers` no export `GLB` quando houver **Shape Keys**.
-6. **Backend recomendado no worker isolado:**
-   - **Procedural:** `Rigify` nativo embutido no Blender (exportar somente hierarquia `DEF-`).
-   - **Neural (Fase 2, *opt-in*):** `UniRig` (`MIT`, CLI *headless* → `GLB`).
-   - **Evitar:** `Blender-RigNet` (depreciado, `GPLv3` em código e pesos).
+1. **Open it safely.** A `.blend` from outside may carry scripts. Keep Auto Run Python Scripts off and look at the Text Editor and the drivers before trusting it.
+2. **Start from the complaint.** With a symptom, go to its row below. Without one, go through `references/checks.md` in order: the first items cause the others.
+3. **Move it.** Put the character in the extreme poses of the game: squat, arms up, twisted torso. Most weight defects do not show in the rest pose.
+4. **Report** in the format below. Fix only what the user asks for, in a copy of the file.
+5. **Check again** after fixing, including the neighbors of what changed.
+
+| Symptom | Look first at |
+| :-- | :-- |
+| Knee or elbow flips | Pole target angle, then a slight bend in the rest pose |
+| Vertices stay behind | Vertices without weight, or a group whose bone was renamed |
+| Limb shrinks when it twists | Missing twist bones, or weight in the wrong place |
+| Mesh twists on one side only | Bone roll and `.L`/`.R` names |
+| Fine in Blender, broken in the engine | Unapplied scale, more than 4 influences, animation not baked from the controls |
+| Too many bones in the engine | Export without deform bones only: `references/export.md` |
+| Animation gone after opening in 5.x | Action without a slot assigned to the object |
+
+## Report
+
+```
+[error|warning] <object> / <bone, group or action>: what is wrong
+  Cause: ...
+  Fix: ...
+Not checked: ...
+```
+
+An error breaks the game or the export. Everything else is a warning.

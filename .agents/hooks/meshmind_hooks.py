@@ -1,0 +1,188 @@
+#!/usr/bin/env python3
+# /// script
+# requires-python = ">=3.11"
+# dependencies = []
+# ///
+"""Hooks for Claude Code. The installer turns them on; nobody needs to call them by hand.
+
+  meshmind_hooks.py guard    before a tool: arbitrary Python, unsafe Blender calls, asset files edited as text
+  meshmind_hooks.py track    after a MeshMind tool: remembers what was exported and what passed the gate
+  meshmind_hooks.py finish   end of the answer: an exported asset that never passed the gate comes back once
+
+They are reminders, not a security barrier: if something fails in here, the work goes on.
+Turn them off with the installer option --sem-hooks.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shlex
+import sys
+from pathlib import Path
+
+PREFIX = "mcp__meshmind__"
+KEEP_SESSIONS = 20
+
+
+def project(event: dict) -> Path:
+    return Path(os.environ.get("CLAUDE_PROJECT_DIR") or event.get("cwd") or ".")
+
+
+def load(event: dict) -> tuple[Path, dict]:
+    path = project(event) / ".meshmind-skills" / "hooks-state.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return path, data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return path, {}
+
+
+def save(path: Path, data: dict) -> None:
+    if path.parent.is_dir():
+        kept = dict(list(data.items())[-KEEP_SESSIONS:])
+        path.write_text(json.dumps(kept, indent=1), encoding="utf-8")
+
+
+def full(event: dict, path: str) -> str:
+    return str((Path(event.get("cwd") or project(event)) / path).resolve())
+
+
+def payload(response: object) -> dict:
+    """The JSON a MeshMind tool returned, whether it arrives as text, blocks or an object."""
+    if isinstance(response, str):
+        try:
+            return payload(json.loads(response))
+        except ValueError:
+            return {}
+    if isinstance(response, list):
+        return next((p for p in (payload(b.get("text")) for b in response if isinstance(b, dict)) if p), {})
+    if isinstance(response, dict):
+        return payload(response["content"]) if "content" in response else response
+    return {}
+
+
+def ask(decision: str, reason: str) -> dict:
+    return {
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": decision,
+            "permissionDecisionReason": reason,
+        }
+    }
+
+
+def blender_calls(command: str) -> list[list[str]]:
+    """Each call of the Blender executable in a shell command, as a list of words."""
+    calls = []
+    for part in re.split(r"&&|\|\||[;|\n]", command):
+        try:
+            words = shlex.split(part, posix=os.name != "nt")
+        except ValueError:
+            words = part.split()
+        # Step over VAR=value, wrappers such as xvfb-run, and their options.
+        while words and re.match(r"\w+=|-|&$|(sudo|env|time|nohup|xvfb-run)$", words[0]):
+            words = words[1:]
+        if words and re.fullmatch(r"blender(\.exe)?", re.split(r"[\\/]", words[0].strip("\"'"))[-1], re.I):
+            calls.append(words)
+    return calls
+
+
+def guard(event: dict) -> dict | None:
+    tool, args = event.get("tool_name", ""), event.get("tool_input") or {}
+    if tool == PREFIX + "blender_exec_python":
+        return ask("ask", "This runs arbitrary Python inside Blender, outside the typed MeshMind tools.")
+    if tool in ("Write", "Edit"):
+        name = str(args.get("file_path", "")).lower()
+        if name.endswith((".blend", ".glb", ".fbx")):
+            return ask("deny", "This is a binary asset and breaks when edited as text. Change it with the MeshMind tools.")
+        if name.endswith(".provenance.json"):
+            return ask(
+                "ask",
+                "This record states the origin and license of the asset. Editing it by hand can make a false "
+                "claim: export again with license_id instead.",
+            )
+    if tool in ("Bash", "PowerShell"):
+        for call in blender_calls(str(args.get("command", ""))):
+            if {"--enable-autoexec", "-y"} & set(call):
+                return ask("ask", "This lets scripts stored inside the .blend run. Only do it for a file you trust.")
+            if {"--python", "-P", "--python-expr"} & set(call):
+                return ask(
+                    "ask",
+                    "This runs a Blender script outside MeshMind, so the Quality Gate and the provenance record "
+                    "will not cover its result. Is there a MeshMind tool for this step?",
+                )
+    return None
+
+
+def track(event: dict) -> dict | None:
+    tool = event.get("tool_name", "").removeprefix(PREFIX)
+    args, result = event.get("tool_input") or {}, payload(event.get("tool_response"))
+    note = None
+    if tool == "sculta_preview" and result.get("preview"):
+        note = (
+            f"Open {result['preview']} and look at it. Then show it to the user with the measures and wait for "
+            "approval of the shape before UV and bake, unless they asked to go straight to the end."
+        )
+    elif tool == "render_preview_views" and result.get("images"):
+        note = f"Open {result.get('contact_sheet') or result['images'][0]} and look at it before describing it."
+    elif tool in ("asset_export", "asset_validate"):
+        path, data = load(event)
+        pending = data.setdefault(str(event.get("session_id", "")), {})
+        if tool == "asset_export" and result.get("exported_path"):
+            blend = full(event, args["blend_in"]) if args.get("blend_in") else None
+            pending[full(event, result["exported_path"])] = {"blend": blend, "why": "was never validated"}
+            note = "Exported. Now run asset_validate with this file (glb_path) and the category of the asset."
+        elif tool == "asset_validate" and "passed" in result:
+            glb = full(event, args["glb_path"]) if args.get("glb_path") else None
+            blend = full(event, args["blend_in"]) if args.get("blend_in") else None
+            codes = sorted({i["code"] for i in result.get("issues", []) if i.get("severity") == "error"})
+            for asset, info in list(pending.items()):
+                # The gate has no FBX reader: for FBX the scene it came from counts.
+                if asset == glb or (asset.lower().endswith(".fbx") and info["blend"] == blend):
+                    if result["passed"]:
+                        del pending[asset]
+                    else:
+                        info["why"] = "failed the Quality Gate: " + ", ".join(codes)
+            missing = (result.get("metrics") or {}).get("checks_not_run")
+            if missing:
+                note = f"Not checked: {', '.join(missing)}. Say so when you report the result."
+        save(path, data)
+    if note is None:
+        return None
+    return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": note}}
+
+
+def finish(event: dict) -> dict | None:
+    if event.get("stop_hook_active"):
+        return None
+    path, data = load(event)
+    pending = data.get(str(event.get("session_id", "")), {})
+    late = {a: i for a, i in pending.items() if not i.get("reminded") and Path(a).is_file()}
+    if not late:
+        return None
+    for info in late.values():
+        info["reminded"] = True
+    save(path, data)
+    lines = "\n".join(f"- {asset} {info['why']}" for asset, info in late.items())
+    return {
+        "decision": "block",
+        "reason": f"Exported assets without an approved Quality Gate:\n{lines}\n"
+        "Validate or fix them. If you cannot, tell the user plainly what is wrong and stop.",
+    }
+
+
+def main() -> int:
+    try:
+        event = json.loads(sys.stdin.buffer.read().decode("utf-8") or "{}")
+        answer = {"guard": guard, "track": track, "finish": finish}[sys.argv[1]](event)
+        if answer:
+            print(json.dumps(answer))
+    except Exception as exc:  # a reminder must never stop the work
+        print(f"meshmind hook: {type(exc).__name__}: {exc}", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
