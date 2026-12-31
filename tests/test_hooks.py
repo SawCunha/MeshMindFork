@@ -38,6 +38,9 @@ class TestHooks(unittest.TestCase):
 
     def test_guard(self) -> None:
         self.assertEqual(self.decision(MCP + "blender_exec_python", code="1"), "ask")
+        self.assertEqual(self.decision(MCP + "neural_generate_asset", backend_id="hunyuan3d", output_path="x.glb"), "ask")
+        self.assertEqual(self.decision(MCP + "neural_generate_asset", backend_id="pixal3d", accept_restricted_license=True, output_path="x.glb"), "ask")
+        self.assertIsNone(self.decision(MCP + "neural_generate_asset", backend_id="pixal3d", output_path="x.glb"))
         self.assertEqual(self.decision("Write", file_path="a/SM_X.glb"), "deny")
         self.assertEqual(self.decision("Edit", file_path="SM_X.glb.provenance.json"), "ask")
         self.assertEqual(self.decision("Bash", command="cd x && blender -b f.blend --python fix.py"), "ask")

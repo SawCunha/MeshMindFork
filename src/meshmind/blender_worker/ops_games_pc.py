@@ -20,6 +20,7 @@ import bmesh  # type: ignore[import-not-found]
 import bpy  # type: ignore[import-not-found]
 import numpy as np  # type: ignore[import-not-found]  # bundled with Blender
 from mathutils import Matrix, Vector  # type: ignore[import-not-found]
+from mathutils.bvhtree import BVHTree  # type: ignore[import-not-found]
 
 
 LOD_SUFFIX_RE = re.compile(r"_LOD(\d+)$")
@@ -408,8 +409,9 @@ def op_scene_import_mesh(params: dict[str, Any]) -> dict[str, Any]:
     if not meshes:
         raise ValueError(f"No mesh found in {src}")
     source = {"kind": str(params.get("source_kind", "external")), "file": src.name}
-    if params.get("script_sha256"):
-        source["script_sha256"] = str(params["script_sha256"])
+    for extra_key in ("script_sha256", "backend", "license", "sha256"):
+        if params.get(extra_key):
+            source[extra_key] = str(params[extra_key])
     for obj in meshes:
         _set_sources(obj, [source])
     names = [o.name for o in imported]
@@ -1223,6 +1225,9 @@ def op_bake_pbr_maps(params: dict[str, Any]) -> dict[str, Any]:
             "Ambient occlusion is almost black: something covers the object. "
             "For a part that opens, bake again with isolate: true."
         )
+    if params.get("delight_albedo", False):
+        strength = max(0.0, min(1.0, float(params.get("delight_strength", 0.5))))
+        _delight_base_color_image(Path(outputs["base_color"]), ao, res, strength)
     outputs["orm"] = str(
         _pack_orm_images(
             ao_path=Path(outputs["ao"]),
@@ -1253,7 +1258,346 @@ def op_bake_pbr_maps(params: dict[str, Any]) -> dict[str, Any]:
         "resolution": res,
         "cage_extrusion": round(extrusion, 5),
         "material_name": material,
+        "delighted": bool(params.get("delight_albedo", False)),
         "warnings": warnings,
+    }
+
+
+def _delight_base_color_image(bc_path: Path, ao_flat: Any, resolution: int, strength: float) -> None:
+    """Attenuate baked cavity shadows and extreme specular highlights in a neural Base Color map."""
+    if strength <= 0.0:
+        return
+    img = bpy.data.images.load(str(bc_path), check_existing=False)
+    try:
+        _set_color_space(img, "Non-Color")
+        n_px = resolution * resolution
+        buf = np.empty(img.size[0] * img.size[1] * 4, dtype=np.float32)
+        img.pixels.foreach_get(buf)
+        rgba = buf[: n_px * 4].reshape(n_px, 4).copy()
+    finally:
+        bpy.data.images.remove(img)
+
+    rgb = rgba[:, :3]
+    luma = 0.2126 * rgb[:, 0] + 0.7152 * rgb[:, 1] + 0.0722 * rgb[:, 2]
+    valid = luma > 0.015
+    if not np.any(valid):
+        return
+
+    # 1) Lift ambient/cavity shadows that are already represented by the separate AO channel.
+    ao_clamped = np.clip(ao_flat[:n_px], 0.35, 1.0)
+    lift = np.ones_like(luma)
+    lift[valid] = 1.0 / (ao_clamped[valid] ** (0.45 * strength))
+    lifted_rgb = np.clip(rgb * lift[:, None], 0.0, 1.0)
+
+    # 2) Gently compress extreme highlight/shadow outliers toward median albedo luminance.
+    luma2 = 0.2126 * lifted_rgb[:, 0] + 0.7152 * lifted_rgb[:, 1] + 0.0722 * lifted_rgb[:, 2]
+    median_luma = float(np.median(luma2[valid]))
+    p15, p85 = np.percentile(luma2[valid], [15, 85])
+    outlier = valid & ((luma2 < p15) | (luma2 > p85))
+    if np.any(outlier):
+        blend = 0.35 * strength
+        target_luma = (1.0 - blend) * luma2[outlier] + blend * median_luma
+        scale = target_luma / np.maximum(luma2[outlier], 1e-4)
+        lifted_rgb[outlier] = np.clip(lifted_rgb[outlier] * scale[:, None], 0.0, 1.0)
+
+    rgba[:, :3] = lifted_rgb
+    out_img = bpy.data.images.new(
+        name=bc_path.stem, width=resolution, height=resolution, alpha=False, float_buffer=False
+    )
+    _set_color_space(out_img, "Non-Color")
+    out_img.pixels.foreach_set(rgba.reshape(-1))
+    out_img.filepath_raw = str(bc_path)
+    out_img.file_format = "PNG"
+    out_img.save()
+    bpy.data.images.remove(out_img)
+
+
+def _view_basis(view: str) -> tuple[Vector, Vector, Vector]:
+    """Return `(right, up, view_dir_toward_camera)` in Blender world space (Z-up, -Y front)."""
+    v = view.strip().lower()
+    if v == "front":
+        return Vector((1.0, 0.0, 0.0)), Vector((0.0, 0.0, 1.0)), Vector((0.0, -1.0, 0.0))
+    if v == "back":
+        return Vector((-1.0, 0.0, 0.0)), Vector((0.0, 0.0, 1.0)), Vector((0.0, 1.0, 0.0))
+    if v == "right":
+        return Vector((0.0, 1.0, 0.0)), Vector((0.0, 0.0, 1.0)), Vector((1.0, 0.0, 0.0))
+    if v == "left":
+        return Vector((0.0, -1.0, 0.0)), Vector((0.0, 0.0, 1.0)), Vector((-1.0, 0.0, 0.0))
+    if v == "top":
+        return Vector((1.0, 0.0, 0.0)), Vector((0.0, 1.0, 0.0)), Vector((0.0, 0.0, 1.0))
+    if v == "iso":
+        view_dir = Vector((1.0, -1.0, 0.75)).normalized()
+        right = Vector((0.0, 0.0, 1.0)).cross(view_dir)
+        right = Vector((1.0, 1.0, 0.0)).normalized() if right.length < 1e-5 else right.normalized()
+        up = view_dir.cross(right).normalized()
+        return right, up, view_dir
+    raise ValueError(f"Unsupported view '{view}'. Choose front, back, left, right, top, or iso.")
+
+
+def _dilate_uv_margin(rgb: Any, mask: Any, passes: int = 4) -> Any:
+    """Spread projected texel colors outward by `passes` pixels to prevent mipmap seam bleed."""
+    canvas = rgb.copy()
+    filled = mask.copy()
+    for _ in range(passes):
+        empty = ~filled
+        if not np.any(empty):
+            break
+        acc = np.zeros_like(canvas)
+        cnt = np.zeros(filled.shape, dtype=np.float32)
+        for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            shifted_m = np.roll(np.roll(filled, dy, axis=0), dx, axis=1)
+            shifted_c = np.roll(np.roll(canvas, dy, axis=0), dx, axis=1)
+            if dy == -1:
+                shifted_m[-1, :] = False
+            elif dy == 1:
+                shifted_m[0, :] = False
+            if dx == -1:
+                shifted_m[:, -1] = False
+            elif dx == 1:
+                shifted_m[:, 0] = False
+            acc += shifted_c * shifted_m[..., None]
+            cnt += shifted_m.astype(np.float32)
+        newly = empty & (cnt > 0)
+        if not np.any(newly):
+            break
+        canvas[newly] = acc[newly] / cnt[newly, None]
+        filled[newly] = True
+    return canvas
+
+
+def op_neural_pixel_match(params: dict[str, Any]) -> dict[str, Any]:
+    """Project pixels from a reference image onto front-facing visible UV texels (clean-room)."""
+    _load_or_reset_blend(params.get("blend_in"))
+    obj = _get_object(params["object_name"])
+    mesh = obj.data
+    uv_layer = mesh.uv_layers.get("UVMap") or mesh.uv_layers.active
+    if uv_layer is None:
+        raise ValueError(f"'{obj.name}' has no UV map: run uv_unwrap_and_pack first.")
+
+    ref_path = Path(params["reference_image"]).resolve()
+    if not ref_path.is_file():
+        raise FileNotFoundError(f"Reference image not found: {ref_path}")
+    out_path = Path(params["output_path"]).resolve()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    res = max(64, int(params.get("resolution", 1024)))
+    blend_strength = max(0.0, min(1.0, float(params.get("blend_strength", 0.85))))
+    normal_cutoff = max(0.0, min(0.95, float(params.get("normal_cutoff", 0.2))))
+    view_name = str(params.get("view", "front"))
+    right_vec, up_vec, view_dir = _view_basis(view_name)
+
+    # Load reference image (Blender stores image rows bottom-to-top in `pixels`).
+    ref_img = bpy.data.images.load(str(ref_path), check_existing=False)
+    try:
+        _set_color_space(ref_img, "Non-Color")
+        ref_w, ref_h = int(ref_img.size[0]), int(ref_img.size[1])
+        ref_buf = np.empty(ref_w * ref_h * 4, dtype=np.float32)
+        ref_img.pixels.foreach_get(ref_buf)
+        ref_rgba = ref_buf.reshape(ref_h, ref_w, 4).copy()
+    finally:
+        bpy.data.images.remove(ref_img)
+
+    # Detect foreground silhouette in reference image if alpha channel carries a cutout mask.
+    alpha = ref_rgba[..., 3]
+    fg = alpha > 0.05
+    if np.any(fg) and not np.all(fg):
+        ys, xs = np.where(fg)
+        rx_min, rx_max = float(xs.min()) / ref_w, float(xs.max() + 1) / ref_w
+        ry_min, ry_max = float(ys.min()) / ref_h, float(ys.max() + 1) / ref_h
+    else:
+        margin = max(0.0, min(0.3, float(params.get("margin_ratio", 0.05))))
+        rx_min, rx_max = margin, 1.0 - margin
+        ry_min, ry_max = margin, 1.0 - margin
+
+    # Initialize base color canvas from existing Base Color texture if present, else neutral gray.
+    canvas = np.full((res, res, 3), 0.65, dtype=np.float32)
+    existing_mat = next((m for m in obj.data.materials if m is not None), None)
+    existing_bsdf = _principled(existing_mat)
+    if existing_bsdf is not None:
+        bc_sock = existing_bsdf.inputs["Base Color"]
+        if bc_sock.is_linked and bc_sock.links[0].from_node.type == "TEX_IMAGE":
+            src_img = bc_sock.links[0].from_node.image
+            if src_img is not None and src_img.size[0] > 0 and src_img.size[1] > 0:
+                sw, sh = int(src_img.size[0]), int(src_img.size[1])
+                sbuf = np.empty(sw * sh * 4, dtype=np.float32)
+                src_img.pixels.foreach_get(sbuf)
+                srgb = sbuf.reshape(sh, sw, 4)[..., :3]
+                yi = (np.arange(res) * sh // res).clip(0, sh - 1)
+                xi = (np.arange(res) * sw // res).clip(0, sw - 1)
+                canvas = srgb[yi[:, None], xi[None, :]].copy()
+        else:
+            col = list(bc_sock.default_value)[:3]
+            canvas[:] = np.array(col, dtype=np.float32)
+
+    # Extract world-space triangles, UVs and BVHTree for self-occlusion raycasting.
+    bm = bmesh.new()
+    try:
+        bm.from_mesh(mesh)
+        bm.transform(obj.matrix_world)
+        bm.normal_update()
+        bvh = BVHTree.FromBMesh(bm)
+    finally:
+        bm.free()
+
+    mesh.calc_loop_triangles()
+    n_tris = len(mesh.loop_triangles)
+    if n_tris == 0:
+        raise ValueError(f"'{obj.name}' has no triangles to project onto.")
+
+    mw = np.array(obj.matrix_world, dtype=np.float32)
+    rot_norm = np.linalg.inv(mw[:3, :3]).T
+    verts = np.empty(len(mesh.vertices) * 3, dtype=np.float32)
+    mesh.vertices.foreach_get("co", verts)
+    verts_w = (verts.reshape(-1, 3) @ mw[:3, :3].T) + mw[:3, 3]
+
+    vnorms = np.empty(len(mesh.vertices) * 3, dtype=np.float32)
+    mesh.vertices.foreach_get("normal", vnorms)
+    vnorms_w = vnorms.reshape(-1, 3) @ rot_norm.T
+    nlen = np.linalg.norm(vnorms_w, axis=1, keepdims=True)
+    vnorms_w = vnorms_w / np.maximum(nlen, 1e-8)
+
+    uvs = np.empty(len(mesh.loops) * 2, dtype=np.float32)
+    uv_layer.uv.foreach_get("vector", uvs)
+    uvs = uvs.reshape(-1, 2)
+
+    tri_loops = np.empty(n_tris * 3, dtype=np.int32)
+    tri_verts = np.empty(n_tris * 3, dtype=np.int32)
+    mesh.loop_triangles.foreach_get("loops", tri_loops)
+    mesh.loop_triangles.foreach_get("vertices", tri_verts)
+    tri_loops = tri_loops.reshape(n_tris, 3)
+    tri_verts = tri_verts.reshape(n_tris, 3)
+
+    right_np = np.array([right_vec.x, right_vec.y, right_vec.z], dtype=np.float32)
+    up_np = np.array([up_vec.x, up_vec.y, up_vec.z], dtype=np.float32)
+    vdir_np = np.array([view_dir.x, view_dir.y, view_dir.z], dtype=np.float32)
+
+    proj_x = verts_w @ right_np
+    proj_y = verts_w @ up_np
+    px_min, px_max = float(proj_x.min()), float(proj_x.max())
+    py_min, py_max = float(proj_y.min()), float(proj_y.max())
+    span_x = max(px_max - px_min, 1e-5)
+    span_y = max(py_max - py_min, 1e-5)
+    diag = float(np.linalg.norm(verts_w.max(axis=0) - verts_w.min(axis=0)))
+    ray_eps = max(1e-4, diag * 0.002)
+
+    projected_mask = np.zeros((res, res), dtype=bool)
+    matched_texels = 0
+
+    for t_idx in range(n_tris):
+        vi = tri_verts[t_idx]
+        li = tri_loops[t_idx]
+        p0, p1, p2 = verts_w[vi[0]], verts_w[vi[1]], verts_w[vi[2]]
+        face_n = np.cross(p1 - p0, p2 - p0)
+        fn_len = float(np.linalg.norm(face_n))
+        if fn_len <= 1e-9:
+            continue
+        if float(np.dot(face_n / fn_len, vdir_np)) <= normal_cutoff * 0.5:
+            continue
+
+        t_uv = uvs[li] * res
+        u_min = max(0, int(math.floor(float(t_uv[:, 0].min()))))
+        u_max = min(res - 1, int(math.ceil(float(t_uv[:, 0].max()))))
+        v_min = max(0, int(math.floor(float(t_uv[:, 1].min()))))
+        v_max = min(res - 1, int(math.ceil(float(t_uv[:, 1].max()))))
+        if u_max < u_min or v_max < v_min:
+            continue
+
+        a, b, c = t_uv[0], t_uv[1], t_uv[2]
+        denom = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1])
+        if abs(float(denom)) < 1e-7:
+            continue
+
+        gx, gy = np.meshgrid(
+            np.arange(u_min, u_max + 1, dtype=np.float32) + 0.5,
+            np.arange(v_min, v_max + 1, dtype=np.float32) + 0.5,
+        )
+        w0 = ((b[1] - c[1]) * (gx - c[0]) + (c[0] - b[0]) * (gy - c[1])) / denom
+        w1 = ((c[1] - a[1]) * (gx - c[0]) + (a[0] - c[0]) * (gy - c[1])) / denom
+        w2 = 1.0 - w0 - w1
+        inside = (w0 >= -1e-4) & (w1 >= -1e-4) & (w2 >= -1e-4)
+        if not np.any(inside):
+            continue
+
+        iy, ix = np.where(inside)
+        bw0, bw1, bw2 = w0[iy, ix], w1[iy, ix], w2[iy, ix]
+        pts = bw0[:, None] * p0 + bw1[:, None] * p1 + bw2[:, None] * p2
+        n0, n1, n2 = vnorms_w[vi[0]], vnorms_w[vi[1]], vnorms_w[vi[2]]
+        nrms = bw0[:, None] * n0 + bw1[:, None] * n1 + bw2[:, None] * n2
+        nrms /= np.maximum(np.linalg.norm(nrms, axis=1, keepdims=True), 1e-8)
+        facing = nrms @ vdir_np
+
+        for k in range(len(ix)):
+            f_val = float(facing[k])
+            if f_val <= normal_cutoff:
+                continue
+            pt = pts[k]
+            origin = Vector((float(pt[0]), float(pt[1]), float(pt[2]))) + view_dir * ray_eps
+            hit_loc, _, _, _ = bvh.ray_cast(origin, view_dir)
+            if hit_loc is not None:
+                continue
+
+            nx = (float(np.dot(pt, right_np)) - px_min) / span_x
+            ny = (float(np.dot(pt, up_np)) - py_min) / span_y
+            ru = rx_min + nx * (rx_max - rx_min)
+            rv = ry_min + ny * (ry_max - ry_min)
+            if not (0.0 <= ru <= 1.0 and 0.0 <= rv <= 1.0):
+                continue
+
+            sx = min(ref_w - 1, max(0, int(ru * (ref_w - 1))))
+            sy = min(ref_h - 1, max(0, int(rv * (ref_h - 1))))
+            sample = ref_rgba[sy, sx]
+            s_alpha = float(sample[3])
+            if s_alpha <= 0.02:
+                continue
+
+            weight = blend_strength * ((f_val - normal_cutoff) / (1.0 - normal_cutoff)) * s_alpha
+            weight = max(0.0, min(1.0, weight))
+            py_uv = v_min + int(iy[k])
+            px_uv = u_min + int(ix[k])
+            canvas[py_uv, px_uv] = (1.0 - weight) * canvas[py_uv, px_uv] + weight * sample[:3]
+            projected_mask[py_uv, px_uv] = True
+            matched_texels += 1
+
+    canvas = _dilate_uv_margin(canvas, projected_mask, passes=4)
+
+    rgba_out = np.ones((res, res, 4), dtype=np.float32)
+    rgba_out[..., :3] = np.clip(canvas, 0.0, 1.0)
+    out_img = bpy.data.images.new(name=out_path.stem, width=res, height=res, alpha=False, float_buffer=False)
+    _set_color_space(out_img, "sRGB")
+    out_img.pixels.foreach_set(rgba_out.reshape(-1))
+    out_img.filepath_raw = str(out_path)
+    out_img.file_format = "PNG"
+    out_img.save()
+    bpy.data.images.remove(out_img)
+
+    # Link projected Base Color map into the object's Principled BSDF material.
+    mats = _object_materials(obj)
+    mat = mats[0]
+    bsdf = _principled(mat)
+    nt = mat.node_tree
+    if bsdf is None:
+        bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+        out_node = nt.get_output_node("CYCLES") or nt.nodes.new("ShaderNodeOutputMaterial")
+        nt.links.new(bsdf.outputs["BSDF"], out_node.inputs["Surface"])
+    tex_node = nt.nodes.new("ShaderNodeTexImage")
+    tex_node.image = bpy.data.images.load(str(out_path), check_existing=False)
+    _set_color_space(tex_node.image, "sRGB")
+    tex_node.image.pack()
+    nt.links.new(tex_node.outputs["Color"], bsdf.inputs["Base Color"])
+
+    ref_license = str(params.get("license_id", "own-work"))
+    _set_sources(
+        obj,
+        [*_get_sources(obj), {"kind": "texture", "file": ref_path.name, "license": ref_license}],
+    )
+    _save_blend(params.get("blend_out"))
+    return {
+        "object_name": obj.name,
+        "output_path": str(out_path),
+        "view": view_name,
+        "resolution": res,
+        "matched_texels": matched_texels,
+        "coverage_ratio": round(float(matched_texels) / float(res * res), 5),
     }
 
 
@@ -1543,6 +1887,7 @@ OPERATIONS = {
     "mesh_generate_lods": op_mesh_generate_lods,
     "uv_unwrap_and_pack": op_uv_unwrap_and_pack,
     "bake_pbr_maps": op_bake_pbr_maps,
+    "neural_pixel_match": op_neural_pixel_match,
     "render_preview_views": op_render_preview_views,
     "asset_export": op_asset_export,
     "blender_exec_python": op_blender_exec_python,

@@ -156,6 +156,91 @@ class TestSubprocessAndHelpers(unittest.TestCase):
         rendered = render_command(["tool", "--in", "{image}", "--out", "{output}", "--seed", "{seed}"], req)
         self.assertEqual(rendered, ["tool", "--in", "/tmp/in.png", "--out", "/tmp/out.glb", "--seed", "7"])
 
+        # Literal replacement preserves `{}` in prompts and drops omitted optional flags.
+        req_no_seed = NeuralRequest(
+            backend_id="hunyuan3d",
+            output_path=Path("/tmp/out.glb"),
+            prompt="crate {ornate: 2}",
+            seed=None,
+        )
+        rendered_no_seed = render_command(
+            ["tool", "--prompt", "{prompt}", "--seed", "{seed}", "--seed={seed}", "--out", "{output}"],
+            req_no_seed,
+        )
+        self.assertEqual(rendered_no_seed, ["tool", "--prompt", "crate {ornate: 2}", "--out", "/tmp/out.glb"])
+
+    def test_missing_input_image_raises_file_not_found(self) -> None:
+        registry = create_default_registry()
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(FileNotFoundError):
+                registry.generate(
+                    NeuralRequest(
+                        backend_id="pixal3d",
+                        output_path=Path(tmp) / "out.glb",
+                        image_path=Path(tmp) / "does_not_exist.png",
+                    )
+                )
+
+    def test_neural_provenance_enforcement_and_doctor(self) -> None:
+        import io
+        import contextlib
+        from meshmind.__main__ import main as cli_main
+        from meshmind.blender_bridge import BlenderBridge, WorkerResult
+
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            self.assertEqual(cli_main(["doctor"]), 0)
+        doc = json.loads(buf.getvalue())
+        self.assertEqual({b["id"] for b in doc["neural_backends"]}, {"pixal3d", "trellis2", "partcrafter", "triposr", "sf3d", "hunyuan3d"})
+        self.assertIn("pillow", doc["perceptual_backends"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            exported = Path(tmp) / "SM_Rock.glb"
+            exported.write_bytes(b"glTF-mock")
+
+            class _FakeBridge(BlenderBridge):
+                def __init__(self, sources):
+                    super().__init__(blender_bin="/bin/true")
+                    self._sources = sources
+
+                def run(self, command, params):
+                    return WorkerResult(
+                        ok=True,
+                        command=command,
+                        data={
+                            "exported_path": str(exported),
+                            "exported_meshes": ["SM_Rock"],
+                            "sources": self._sources,
+                            "blender_version": "5.2.6",
+                        },
+                    )
+
+            # 1) MIT neural source -> automatically commercial_safe=True with MIT license.
+            srv_mit = MeshMindMCPServer(
+                bridge=_FakeBridge([{"kind": "neural", "backend": "pixal3d", "license": "MIT", "file": "raw.glb"}])
+            )
+            out_mit = srv_mit.call_tool(
+                "asset_export",
+                {"output_path": str(exported), "roundtrip_verify": False},
+            )
+            prov_mit = json.loads(Path(out_mit["provenance_path"]).read_text())
+            self.assertTrue(prov_mit["commercial_safe"])
+            self.assertEqual(prov_mit["license"], "MIT")
+            self.assertEqual(prov_mit["upstream_generator"], "pixal3d")
+
+            # 2) Restricted neural source (hunyuan3d) -> locked commercial_safe=False even if caller passes license_id="MIT".
+            srv_rest = MeshMindMCPServer(
+                bridge=_FakeBridge(
+                    [{"kind": "neural", "backend": "hunyuan3d", "license": "Tencent-Hunyuan-Community", "file": "raw.glb"}]
+                )
+            )
+            out_rest = srv_rest.call_tool(
+                "asset_export",
+                {"output_path": str(exported), "roundtrip_verify": False, "license_id": "MIT"},
+            )
+            prov_rest = json.loads(Path(out_rest["provenance_path"]).read_text())
+            self.assertFalse(prov_rest["commercial_safe"])
+
     def test_subprocess_adapter_runs_and_hashes_output(self) -> None:
         script = "import pathlib, sys; pathlib.Path(sys.argv[1]).write_bytes(b'glTF-bytes')"
         template = json.dumps([sys.executable, "-c", script, "{output}"])

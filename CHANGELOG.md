@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.4.0
+
+Fase 2 concluída (adaptadores neurais plugáveis, *Pixel Match*, *Prop Sheets*, *delighting* e validação perceptual) + correção do protocolo MCP e instalação automática no Antigravity.
+
+**Fase 2 — Trilha Neural (`Apache-2.0`, sem pesos no repositório)**
+
+- **Catálogo e registro de backends (`meshmind.neural`):** padrões comercialmente seguros sob licença `MIT` (`pixal3d`, `trellis2`, `partcrafter`, `triposr`) separados de backends restritos *opt-in* (`sf3d`, `hunyuan3d`), que exigem `accept_restricted_license: true` e emitem avisos explícitos de licença.
+- **Política de remoção de fundo comercial:** permite apenas `birefnet-lite` (`MIT`), `rembg` (`MIT`) ou `none`, bloqueando `BRIA RMBG-2.0` (`CC BY-NC 4.0`).
+- **Adaptador CLI isolado (`SubprocessNeuralAdapter`):** vincula automaticamente qualquer backend cuja variável `MESHMIND_*_CMD` esteja configurada (sem `shell=True`, com substituição literal de placeholders, timeout `MESHMIND_NEURAL_TIMEOUT` e hash `SHA-256`).
+- **Proveniência ponta a ponta (`neural_generate_asset` → Blender → `.provenance.json`):** importação opcional direta para `.blend` (`blend_out`) gravando `source_kind: "neural"` com `backend`, `license` e `sha256`. No `asset_export`, fontes neurais `MIT` preenchem `license: "MIT"` e `upstream_generator` automaticamente, enquanto fontes restritas (`sf3d`, `hunyuan3d`) travam `commercial_safe: false`.
+- **Pixel Match (`neural_pixel_match`):** projeção ortográfica *clean-room* no worker Blender 5.2 LTS com raycast de oclusão (`BVHTree`), recorte automático por silhueta alfa, dilatação de margem UV contra *mipmap bleed* e conexão ao `Base Color` do `Principled BSDF`.
+- **Delighting de albedo (`delight_albedo` em `bake_pbr_maps`):** atenua sombras de cavidade já cobertas pelo canal `AO` e comprime picos especulares extremos no mapa `_BC.png`.
+- **Prop Sheets (`neural_slice_prop_sheet`):** fatia imagens em grade em PNGs individuais e gera `prop_sheet_manifest.json`.
+- **Validação perceptual e geométrica (`neural_perceptual_check` e `meshmind doctor`):** distância simétrica de Chamfer (`trimesh`/`scipy`), similaridade de imagem (`Pillow`/`numpy`) e detecção de backends instalados (`CLIP`, `LPIPS`).
+- **Skills, subagentes e hooks atualizados:** roteamento híbrido em `meshmind-asset` e `meshmind-finish`, ferramenta `neural_perceptual_check` liberada para `asset-reviewer` e confirmação no hook `guard` antes de backends com licença restrita.
+
+**Servidor MCP e Instalador Antigravity**
+
+- **Notificações JSON-RPC 2.0:** `MeshMindMCPServer.handle_jsonrpc` não responde mais a mensagens sem `id` válido nem ao namespace `notifications/*` (como `notifications/roots/list_changed`), corrigindo o encerramento `invalid request` no cliente MCP em Go do Antigravity.
+- **Plugin de workspace no Antigravity (`agy`):** o instalador agora gera e gerencia `.agents/plugins/meshmind/plugin.json` e `.agents/plugins/meshmind/mcp_config.json` automaticamente dentro do projeto.
+
 ## 0.3.0
 
 Correções da Fase 1, encontradas rodando o pipeline em Blender 5.2.6 de verdade.

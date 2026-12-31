@@ -35,21 +35,53 @@ def parse_command_template(raw: str) -> list[str]:
 
 
 def render_command(template: list[str], request: NeuralRequest) -> list[str]:
-    """Substitute request placeholders safely into individual argv elements."""
-    mapping = {
-        "image": str(request.image_path) if request.image_path else "",
-        "output": str(request.output_path),
-        "prompt": request.prompt or "",
-        "seed": str(request.seed) if request.seed is not None else "",
-        "bg_remover": request.background_remover,
-        "backend": request.backend_id,
+    """Substitute known request placeholders literally into individual argv elements.
+
+    Never uses `str.format`, so `{` or `}` inside free-form prompts or file paths stay untouched.
+    Optional flag pairs such as `["--seed", "{seed}"]` or `["--seed={seed}"]` are omitted cleanly
+    when the corresponding request field is `None`.
+    """
+    optional_values: dict[str, str | None] = {
+        "{image}": str(request.image_path) if request.image_path is not None else None,
+        "{prompt}": request.prompt if request.prompt is not None else None,
+        "{seed}": str(request.seed) if request.seed is not None else None,
     }
+    always_values: dict[str, str] = {
+        "{output}": str(request.output_path),
+        "{bg_remover}": request.background_remover,
+        "{backend}": request.backend_id,
+    }
+
     argv: list[str] = []
-    for token in template:
-        try:
-            argv.append(token.format(**mapping))
-        except (KeyError, ValueError):
-            argv.append(token)
+    skip_next = False
+    n = len(template)
+    for idx, token in enumerate(template):
+        if skip_next:
+            skip_next = False
+            continue
+        # Drop `--flag {optional}` when `{optional}` is None.
+        if (
+            token.startswith("-")
+            and "=" not in token
+            and idx + 1 < n
+            and template[idx + 1] in optional_values
+            and optional_values[template[idx + 1]] is None
+        ):
+            skip_next = True
+            continue
+        # Drop `--flag={optional}` or bare `{optional}` when `{optional}` is None.
+        if any(ph in token and val is None for ph, val in optional_values.items()):
+            if token in optional_values or (token.startswith("-") and "=" in token):
+                continue
+
+        rendered = token
+        for ph, val in optional_values.items():
+            if ph in rendered:
+                rendered = rendered.replace(ph, val or "")
+        for ph, val in always_values.items():
+            if ph in rendered:
+                rendered = rendered.replace(ph, val)
+        argv.append(rendered)
     return argv
 
 

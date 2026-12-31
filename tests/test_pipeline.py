@@ -426,6 +426,37 @@ class TestTextures(PipelineCase):
         self.assertEqual(baked["material_name"], "M_A_Baked")
         self.assertEqual(self.objects()["SM_B"]["materials"], ["M_A"])
 
+    def test_neural_pixel_match_and_delight_bake(self) -> None:
+        self.box("SM_Statue", [1, 1, 1], [0, 0, 0])
+        self.call("uv_unwrap_and_pack", texture_resolution=64, gutter_px=2)
+        proj_tex = str(self.dir / "T_SM_Statue_Proj.png")
+        pm = self.call(
+            "neural_pixel_match",
+            object_name="SM_Statue",
+            reference_image=self.stripes(),
+            output_path=proj_tex,
+            view="front",
+            resolution=64,
+            license_id="CC0-1.0",
+        )
+        self.assertGreater(pm["matched_texels"], 50)
+        self.assertTrue(Path(proj_tex).is_file())
+        baked = self.call(
+            "bake_pbr_maps",
+            low_object="SM_Statue",
+            output_dir=str(self.dir),
+            resolution=64,
+            samples=1,
+            delight_albedo=True,
+            delight_strength=0.6,
+        )
+        self.assertTrue(baked["delighted"])
+        _, pixels = read_png(baked["baked_maps"]["base_color"])
+        colored = sum((p[0] > 150 and p[2] < 100) or (p[2] > 150 and p[0] < 100) for p in pixels)
+        self.assertGreater(colored, 40)
+        out = self.call("asset_export", output_path=str(self.dir / "statue.glb"))
+        self.assertTrue(json.loads(Path(out["provenance_path"]).read_text())["commercial_safe"])
+
 
 if __name__ == "__main__":
     unittest.main()

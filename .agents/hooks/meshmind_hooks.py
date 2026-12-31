@@ -103,6 +103,14 @@ def guard(event: dict) -> dict | None:
     tool, args = event.get("tool_name", ""), event.get("tool_input") or {}
     if tool == PREFIX + "blender_exec_python":
         return ask("ask", "This runs arbitrary Python inside Blender, outside the typed MeshMind tools.")
+    if tool == PREFIX + "neural_generate_asset":
+        backend = str(args.get("backend_id", "")).strip().lower()
+        if args.get("accept_restricted_license") or backend in {"sf3d", "hunyuan3d"}:
+            return ask(
+                "ask",
+                f"Backend '{backend or 'restricted'}' is not commercially cleared by default "
+                "(revenue or territory limits) and marks the exported asset commercial_safe=false.",
+            )
     if tool in ("Write", "Edit"):
         name = str(args.get("file_path", "")).lower()
         if name.endswith((".blend", ".glb", ".fbx")):
@@ -134,6 +142,11 @@ def track(event: dict) -> dict | None:
         note = (
             f"Open {result['preview']} and look at it. Then show it to the user with the measures and wait for "
             "approval of the shape before UV and bake, unless they asked to go straight to the end."
+        )
+    elif tool == "neural_generate_asset" and result.get("ok"):
+        note = (
+            "Raw neural mesh generated. Never deliver it as-is: run mesh_repair, mesh_retopo, "
+            "uv_unwrap_and_pack, bake_pbr_maps, asset_export and asset_validate."
         )
     elif tool == "render_preview_views" and result.get("images"):
         note = f"Open {result.get('contact_sheet') or result['images'][0]} and look at it before describing it."

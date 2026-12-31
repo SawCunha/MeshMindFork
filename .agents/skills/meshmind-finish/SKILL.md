@@ -24,13 +24,14 @@ Every tool reads `blend_in` and writes `blend_out`. Pass both, with the same pat
 3. `meshmind:mesh_repair` with `triangulate: true`. It also welds what the import split at UV seams.
 4. Over the budget? `meshmind:mesh_retopo` with `target_tris`.
 5. Materials: Sculta brings flat colors. For real wood, metal, stone or fabric, `meshmind:material_from_textures` with a CC0 set or one made for the asset: read `references/textures.md`. For another flat color, `meshmind:material_assign_pbr` with the name the material already has.
-6. `meshmind:uv_unwrap_and_pack` with the texture size and the `gutter` from the profile.
-7. `meshmind:bake_pbr_maps`. It covers all materials and connects the maps. Relief that follows the shape comes from a denser mesh in `high_object`: `references/surface-detail.md`.
-8. `meshmind:render_preview_views` in `lit` and in `culling_magenta`. Open both contact sheets and check them with `references/render-review.md`.
+6. `meshmind:uv_unwrap_and_pack` with the texture size and the `gutter` from the profile. If the mesh came from a neural generator with a fragmented atlas, `uv_unwrap_and_pack` preserves the old layout in a source layer so the bake defragments it cleanly.
+7. Optional for image-to-3D assets: `meshmind:neural_pixel_match` projects the reference image onto front-facing visible UV texels before baking.
+8. `meshmind:bake_pbr_maps` (add `delight_albedo: true` when baking from a single-image neural mesh with baked lighting). It covers all materials and connects the maps. Relief that follows the shape comes from a denser mesh in `high_object`: `references/surface-detail.md`.
+9. `meshmind:render_preview_views` in `lit` and in `culling_magenta`. Open both contact sheets and check them with `references/render-review.md`.
 
 **Stop:** show the `lit` sheet to the user before exporting, unless they asked to go straight to the end.
 
-9. `meshmind:mesh_generate_lods` last. The levels copy the UVs and the material, so LODs made earlier cannot share the texture. Look at the farthest one with `meshmind:render_preview_views` and `lod: 2`: the outline has to hold. A pinched corner or a stained surface means the level went too far: generate again with a larger ratio.
+10. `meshmind:mesh_generate_lods` last. The levels copy the UVs and the material, so LODs made earlier cannot share the texture. Look at the farthest one with `meshmind:render_preview_views` and `lod: 2`: the outline has to hold. A pinched corner or a stained surface means the level went too far: generate again with a larger ratio.
 
 ## Moving parts
 

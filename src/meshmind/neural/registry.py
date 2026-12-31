@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from typing import Any
 
 from meshmind.neural.base import (
@@ -30,7 +31,7 @@ BUILTIN_BACKENDS: tuple[BackendSpec, ...] = (
             default_enabled=True,
             requires_opt_in=False,
         ),
-        homepage="https://github.com/mateus-fraga/MeshMind",
+        homepage="https://github.com/mateus-fraga/MeshMind#trilha-neural",
         env_var="MESHMIND_PIXAL3D_CMD",
         supports_pixel_match=True,
         supports_prop_sheets=True,
@@ -211,6 +212,8 @@ class NeuralRegistry:
             raise ValueError(f"Backend '{spec.id}' requires image_path.")
         if not has_image and not has_prompt:
             raise ValueError(f"Backend '{spec.id}' requires image_path or prompt.")
+        if has_image and not Path(request.image_path).is_file():  # type: ignore[arg-type]
+            raise FileNotFoundError(f"Input image not found: {request.image_path}")
 
         warnings: list[str] = []
         if spec.license.restrictions:
