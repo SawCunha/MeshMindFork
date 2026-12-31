@@ -11,6 +11,7 @@ from meshmind import __version__
 from meshmind.blender_bridge import find_blender_executable
 from meshmind.gltf_check import find_gltf_validator, inspect_glb
 from meshmind.mcp_server import MeshMindMCPServer
+from meshmind.neural import available_perceptual_backends, create_default_registry
 from meshmind.profiles import list_profiles, load_profile
 from meshmind.sculta_bridge import find_sculta_command
 from meshmind.security import DEFAULT_TOKEN_FILE, ExecutionPolicy, write_token_file
@@ -69,6 +70,17 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "doctor":
         blender_bin = find_blender_executable()
         validator = find_gltf_validator()
+        registry = create_default_registry()
+        neural_summary = [
+            {
+                "id": b["id"],
+                "available": b["available"],
+                "commercial_safe": b["license"]["commercial_safe"],
+                "requires_opt_in": b["license"]["requires_opt_in"],
+                "env_var": b["env_var"],
+            }
+            for b in registry.list_backends()
+        ]
         status = {
             "meshmind_version": __version__,
             "python_version": sys.version.split()[0],
@@ -77,6 +89,8 @@ def main(argv: list[str] | None = None) -> int:
             "sculta_command": find_sculta_command(),
             "gltf_validator": validator[-1] if validator else None,
             "profiles": list_profiles(),
+            "neural_backends": neural_summary,
+            "perceptual_backends": available_perceptual_backends(),
         }
         print(json.dumps(status, indent=2))
         return 0

@@ -2,12 +2,12 @@
 
 > Geração automatizada de modelos 3D a partir de **texto ou imagem**, utilizando o **Blender 5.2 LTS** e seu motor, com interface **MCP (Model Context Protocol)** e pipeline focado em **Games / PC** (`games_pc`).
 
-![Status](https://img.shields.io/badge/status-fase%201%20conclu%C3%ADda-brightgreen)
+![Status](https://img.shields.io/badge/status-fase%202%20conclu%C3%ADda-brightgreen)
 ![License](https://img.shields.io/badge/license-Apache--2.0-green)
 ![Blender](https://img.shields.io/badge/Blender-5.2%20LTS-orange)
 ![MCP](https://img.shields.io/badge/interface-MCP-purple)
 
-> **Status do projeto:** **Fase 1 concluída** — núcleo MCP (`stdio`), perfil `games_pc`, segurança (`--disable-autoexec`, `blender_exec_python` *opt-in*), `.provenance.json`, *Quality Gate* (`bmesh`/`trimesh`/`scipy`/`gltf-validator`), integração opcional **Sculta (`v0.6.0+`, MIT) → Blender**, *bake* Cycles/ORM, preview 4 vistas (`lit`/`clay`/`normals`/`culling_magenta`) e exportação `GLB`/`FBX` com verificação *round-trip*.
+> **Status do projeto:** **Fases 1 e 2 concluídas (`v0.4.0`)** — núcleo MCP (`stdio`), perfil `games_pc`, segurança (`--disable-autoexec`, `blender_exec_python` *opt-in*), `.provenance.json`, *Quality Gate* (`bmesh`/`trimesh`/`scipy`/`gltf-validator`), integração **Sculta (`v0.6.0+`, MIT) → Blender**, **adaptadores neurais plugáveis** (`Pixal3D`, `TRELLIS.2`, `PartCrafter`, `TripoSR` MIT + *opt-in* `SF3D`/`Hunyuan3D`), **Pixel Match**, **Prop Sheets**, *delighting* de albedo, validação perceptual/Chamfer, *bake* Cycles/ORM, preview 4 vistas e exportação `GLB`/`FBX` com verificação *round-trip*.
 
 ---
 
@@ -114,8 +114,8 @@ Para criar ou mudar uma skill, siga **[docs/skills.md](./docs/skills.md)**: cons
 ## Roadmap
 
 - **Fase 1 — Núcleo MCP + Blender + Pipeline `games_pc`** *(concluída)*
-- **Fase 2 — Adaptadores Neurais (`Pixal3D`, `TRELLIS.2`, `PartCrafter`, `TripoSR`, `UniRig`), *Pixel Match* e *Prop Sheets*** *(próxima etapa)*
-- **Fase 3 — Multi-Perfil (`web_ar`, `mobile`, `vr`, `print_3d`, `vfx`) e otimização avançada (KTX2, Meshopt/Draco)**
+- **Fase 2 — Adaptadores Neurais (`Pixal3D`, `TRELLIS.2`, `PartCrafter`, `TripoSR`), *Pixel Match*, *Prop Sheets*, *Delighting* e Validação Perceptual** *(concluída)*
+- **Fase 3 — Multi-Perfil (`web_ar`, `mobile`, `vr`, `print_3d`, `vfx`) e otimização avançada (KTX2, Meshopt/Draco)** *(próxima etapa)*
 
 ---
 

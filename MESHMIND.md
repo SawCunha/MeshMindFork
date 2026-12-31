@@ -1,7 +1,7 @@
 # MeshMind — Documento de Arquitetura e Especificação Técnica
 
-> **Status:** Fase 1 concluída (núcleo MCP, perfil `games_pc`, segurança `--disable-autoexec`, proveniência, *Quality Gate*, inspeção GLB, *bake* ORM, preview 4 vistas, integração opcional Sculta → Blender e export `GLB`/`FBX` com *round-trip*).  
-> **Última atualização:** 30/12/2026.
+> **Status:** Fases 1 e 2 concluídas (núcleo MCP, perfil `games_pc`, segurança `--disable-autoexec`, proveniência comercial, *Quality Gate*, inspeção GLB, *bake* ORM + *delighting*, preview 4 vistas, integração Sculta → Blender, adaptadores neurais plugáveis MIT/*opt-in*, *Pixel Match*, *Prop Sheets*, validação perceptual/Chamfer e export `GLB`/`FBX` com *round-trip*).  
+> **Última atualização:** 31/12/2026.
 
 ---
 
@@ -234,7 +234,7 @@ Em vez de depender somente de código `bpy` livre, o servidor MCP exporá **ferr
 
 - **Fase 1 — Núcleo MCP + Blender + Pipeline `games_pc`** *(concluída)*
   - Estrutura open-source (`Apache-2.0` ou `MIT` + `NOTICE`), perfis em JSON (`games_pc`), servidor MCP por `stdio`, sem porta aberta (`blender_exec_python` opt-in; token `0600` + `HMAC-SHA256` prontos para um transporte por socket), integração Blender 5.2 LTS headless/socket com testes em CI, ferramentas de reparo/retopologia/UV/bake ORM, *Quality Gate* automatizado (`bmesh`/`Trimesh` + `glTF-Validator` + `.provenance.json`), preview 4 vistas com *review round* independente ("fresh eye") e exportação `GLB`/`FBX`.
-- **Fase 2 — Adaptadores Neurais (Imagem/Texto → 3D)**
+- **Fase 2 — Adaptadores Neurais (Imagem/Texto → 3D)** *(concluída)*
   - Interface de *plugins* **sem pesos no repositório**, priorizando backends MIT (**`Pixal3D`**, **`TRELLIS.2`** com `BiRefNet-lite`/`rembg`, **`PartCrafter`**, **`TripoSR`**), mantendo **`Hunyuan3D`** e **`SF3D`** apenas como opt-in com aviso explícito. Incluir **Pixel Match**, **Prop Sheets**, *delighting* e validação perceptual (CLIP/LPIPS).
 - **Fase 3 — Multi-Perfil e Otimização Avançada**
   - Ativar perfis `web_ar` (KTX2 + Meshopt/Draco via `glTF-Transform`/`meshoptimizer` + preview `<model-viewer>`), `mobile`, `vr`, `print_3d` (`.3mf`, opcional `build123d` para peças mecânicas exatas) e `vfx` (`.usd`/`.usdz` + `usdchecker`).

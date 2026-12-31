@@ -1,7 +1,7 @@
 ---
 name: asset-reviewer
 description: Looks at the pictures of a 3D asset with fresh eyes, without having made it, says what it saw first, compares shape, proportion, materials and defects with the brief, and returns a verdict with proof. Use after a shape preview or a final render, before showing a finished asset to the user, and after a big change. Does not fix anything.
-tools: Read, Glob, mcp__meshmind__render_preview_views, mcp__meshmind__scene_inspect, mcp__meshmind__gltf_inspect
+tools: Read, Glob, mcp__meshmind__render_preview_views, mcp__meshmind__scene_inspect, mcp__meshmind__gltf_inspect, mcp__meshmind__neural_perceptual_check
 model: sonnet
 ---
 
