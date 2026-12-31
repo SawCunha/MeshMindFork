@@ -167,9 +167,18 @@ def backup_if_modified(dest: pathlib.Path, prev_hash: str | None, state_dir: pat
     return True
 
 
-def detect_missing_deps() -> dict[str, bool]:
+def _has_gltf_validator_npm() -> bool:
+    npm = shutil.which("npm")
+    if not npm:
+        return False
+    res = subprocess.run([npm, "list", "-g", "gltf-validator", "--depth=0"], capture_output=True, text=True, check=False)
+    return res.returncode == 0 and "gltf-validator@" in res.stdout
+
+
+def detect_missing_deps(venv_root: pathlib.Path | None = None) -> dict[str, bool]:
     """Return mapping of dependency name -> True when missing."""
-    py_bin = ROOT / ".venv" / "bin" / "python"
+    base = venv_root or ROOT
+    py_bin = base / ".venv" / "bin" / "python"
     missing: dict[str, bool] = {}
     if py_bin.is_file():
         res = subprocess.run(
@@ -188,11 +197,14 @@ def detect_missing_deps() -> dict[str, bool]:
             check=False,
         )
         if res.returncode == 0 and res.stdout.strip():
-            return json.loads(res.stdout.strip())
-    for pkg in ("trimesh", "numpy", "scipy", "open3d", "mcp"):
-        missing[pkg] = importlib.util.find_spec(pkg) is None
-    for tool in ("blender", "gltf-validator", "sculta", "npx"):
-        missing[tool] = shutil.which(tool) is None
+            missing = json.loads(res.stdout.strip())
+    else:
+        for pkg in ("trimesh", "numpy", "scipy", "open3d", "mcp"):
+            missing[pkg] = importlib.util.find_spec(pkg) is None
+        for tool in ("blender", "gltf-validator", "sculta", "npx"):
+            missing[tool] = shutil.which(tool) is None
+    if missing.get("gltf-validator", True) and _has_gltf_validator_npm():
+        missing["gltf-validator"] = False
     return missing
 
 
@@ -206,7 +218,7 @@ def install_missing_dependencies(
     with_gltf_validator: bool = False,
 ) -> None:
     """Install missing core/QA dependencies automatically when possible."""
-    missing = detect_missing_deps()
+    missing = detect_missing_deps(target)
     need_python_qa = any(missing.get(k, True) for k in ("trimesh", "numpy", "scipy"))
     need_gltf = with_gltf_validator or (missing.get("gltf-validator", False) and not missing.get("npx", True))
     need_setup = need_python_qa or need_gltf or with_mcp or with_open3d or with_blender
@@ -225,6 +237,15 @@ def install_missing_dependencies(
     if need_gltf:
         setup_cmd.append("--with-gltf-validator")
 
+    # Never install a temporary .venv inside the extracted /tmp release archive.
+    if target != ROOT and not (target / "pyproject.toml").is_file():
+        if need_gltf and not dry_run and not missing.get("npx", True):
+            print("==> Instalando gltf-validator (npm global)")
+            subprocess.run(["npm", "install", "-g", "gltf-validator"], check=False)
+        if need_python_qa:
+            print("    [NOTA] Para instalar o ambiente Python completo (.venv) do MeshMind, clone o repositório e rode: sh install.sh --install-deps")
+        return
+
     print(f"==> Instalando dependências que faltam: {' '.join(setup_cmd)}")
     if not dry_run:
         if SETUP_ENV.is_file() and (ROOT / "pyproject.toml").is_file():
@@ -234,46 +255,50 @@ def install_missing_dependencies(
         else:
             print("    [AVISO] setup_env.sh/pyproject.toml não encontrado neste pacote.")
 
-    still_missing = detect_missing_deps() if not dry_run else missing
+    still_missing = detect_missing_deps(target) if not dry_run else missing
     if still_missing.get("blender"):
         print("    [NOTA] Blender não encontrado: instale Blender 5.2+ LTS ou defina BLENDER_BIN.")
     if still_missing.get("sculta"):
         print("    [NOTA] sculta CLI opcional não encontrado (fallback: npx -y sculta-3d).")
-def print_dependencies() -> None:
+def print_dependencies(venv_root: pathlib.Path | None = None) -> None:
     print("==> Dependências das skills")
-    py_bin = ROOT / ".venv" / "bin" / "python"
+    missing = detect_missing_deps(venv_root)
+    base = venv_root or ROOT
+    py_bin = base / ".venv" / "bin" / "python"
+    py_ver = sys.version.split()[0]
     if py_bin.is_file():
-        res = subprocess.run(
-            [
-                str(py_bin),
-                "-c",
-                (
-                    "import importlib.util, shutil, sys\n"
-                    "def row(k, ok, d=''): print(f'    [{\"OK\" if ok else \"FALTA\"}] {k}' + (f' ({d})' if d else ''))\n"
-                    "row('python', True, sys.version.split()[0])\n"
-                    "for p in ('trimesh','numpy','scipy','open3d','mcp'): row(f'py:{p}', importlib.util.find_spec(p) is not None)\n"
-                    "row('blender', shutil.which('blender') is not None, shutil.which('blender') or 'worker headless')\n"
-                    "row('gltf-validator', shutil.which('gltf-validator') is not None, shutil.which('gltf-validator') or 'QA opcional')\n"
-                    "row('sculta', shutil.which('sculta') is not None, shutil.which('sculta') or 'opcional; fallback npx -y sculta-3d')\n"
-                    "row('npx', shutil.which('npx') is not None, shutil.which('npx') or 'opcional para sculta-3d')\n"
-                ),
-            ],
-            check=False,
-        )
-        if res.returncode == 0:
-            return
-    for pkg in ("trimesh", "numpy", "scipy", "open3d", "mcp"):
-        tag = "OK" if importlib.util.find_spec(pkg) is not None else "FALTA"
-        print(f"    [{tag}] py:{pkg}")
-    for tool in ("blender", "gltf-validator", "sculta", "npx"):
-        found = shutil.which(tool)
-        tag = "OK" if found else "FALTA"
-        print(f"    [{tag}] {tool}" + (f" ({found})" if found else ""))
+        res = subprocess.run([str(py_bin), "-c", "import sys; print(sys.version.split()[0])"], capture_output=True, text=True, check=False)
+        if res.returncode == 0 and res.stdout.strip():
+            py_ver = res.stdout.strip()
+    print(f"    [OK] python ({py_ver})")
+    for pkg in ("trimesh", "numpy", "scipy"):
+        print(f"    [{'OK' if not missing.get(pkg, True) else 'FALTA'}] py:{pkg}")
+    for pkg, note in (("open3d", "opcional — Hausdorff acelerado"), ("mcp", "opcional — SDK externo")):
+        print(f"    [{'OK' if not missing.get(pkg, True) else 'OPCIONAL'}] py:{pkg} ({note})")
+    blender_bin = shutil.which("blender")
+    print(f"    [{'OK' if blender_bin else 'FALTA'}] blender ({blender_bin or 'instale Blender 5.2+ LTS'})")
+    gv_bin = shutil.which("gltf-validator")
+    gv_npm = _has_gltf_validator_npm()
+    if gv_bin:
+        print(f"    [OK] gltf-validator ({gv_bin})")
+    elif gv_npm:
+        print("    [OK] gltf-validator (pacote npm global instalado)")
+    else:
+        print("    [OPCIONAL] gltf-validator (QA extra)")
+    sculta_bin = shutil.which("sculta")
+    npx_bin = shutil.which("npx")
+    if sculta_bin:
+        print(f"    [OK] sculta ({sculta_bin})")
+    elif npx_bin:
+        print("    [OK] sculta (via fallback npx -y sculta-3d)")
+    else:
+        print("    [OPCIONAL] sculta (instale sculta v0.6.0+ ou Node/npx)")
+    print(f"    [{'OK' if npx_bin else 'OPCIONAL'}] npx ({npx_bin or 'para sculta-3d / gltf-validator'})")
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Instalador de skills e rules do MeshMind.")
-    parser.add_argument("target", nargs="?", default=str(ROOT), help="Pasta do projeto destino.")
+    parser.add_argument("target", nargs="?", default=str(pathlib.Path.cwd()), help="Pasta do projeto destino (padrão: pasta atual).")
     parser.add_argument("--para", type=parse_agents, help="Agentes: claude, opencode, agy ou todos.")
     parser.add_argument("--simular", action="store_true", help="Mostra o que faria, sem alterar arquivos.")
     parser.add_argument("--conferir", action="store_true", help="Valida skills/rules e dependências.")
@@ -309,7 +334,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"    Instalação registrada: v{state.get('version')} para {', '.join(state.get('agents', []))}")
         else:
             print("    Nenhuma instalação externa registrada (.meshmind-skills/install.json ausente).")
-        print_dependencies()
+        print_dependencies(target)
         return 0
 
     if not args.remover and not args.sem_deps:
@@ -345,7 +370,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if target == ROOT and not args.para:
         print("    Modo workspace local (skills e rules já residem em .agents/).")
-        print_dependencies()
+        print_dependencies(target)
         return 0
 
     print(f"    Agentes selecionados: {', '.join(chosen_agents)} | rules: {include_rules} | simular: {args.simular}")
@@ -421,7 +446,7 @@ def main(argv: list[str] | None = None) -> int:
         }
         state_file.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
 
-    print_dependencies()
+    print_dependencies(target)
     print("==> Concluído.")
     return 0
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.2
+
+- **Correção no destino padrão do instalador:** `scripts/install_skills.py` agora usa o diretório atual (`cwd`) em vez do diretório temporário extraído da release (`/tmp/meshmind-install.*`), garantindo que `curl ... | sh` instale as skills e rules na pasta real do projeto.
+- **Evita criar `.venv` descartável em `/tmp`:** ao rodar fora de um clone (`target != ROOT`), instala dependências globais aplicáveis (ex.: `gltf-validator` via npm) e orienta sobre `.venv` no clone local.
+- **Detecção correta de opcionais e `gltf-validator`:** reconhece o pacote npm global `gltf-validator` (que não expõe binário CLI), `sculta` via fallback `npx -y sculta-3d` e distingue claramente `py:open3d` e `py:mcp` como `[OPCIONAL]`.
+
 ## 0.1.1
 
 - **Instalação automática de dependências:** `scripts/install_skills.py` agora detecta e instala automaticamente dependências faltantes (`trimesh`, `numpy`, `scipy` e `gltf-validator` quando `npm` está disponível) via `scripts/setup_env.sh`, com flag `--sem-deps` para pular.
