@@ -1,0 +1,45 @@
+name: Publish Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+
+      - name: Verify tag matches VERSION
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          TAG_VER="${GITHUB_REF_NAME#v}"
+          FILE_VER="$(tr -d '[:space:]' < VERSION)"
+          if [ "$TAG_VER" != "$FILE_VER" ]; then
+            echo "Erro: tag ($TAG_VER) diferente de VERSION ($FILE_VER)." >&2
+            exit 1
+          fi
+
+      - name: Build release packages
+        run: uv run --no-project package.py
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            dist/meshmind-skills.tar.gz \
+            dist/meshmind-skills.zip \
+            dist/SHA256SUMS \
+            install.sh \
+            install.ps1 \
+            --title "$GITHUB_REF_NAME" \
+            --notes-file dist/NOTES.md

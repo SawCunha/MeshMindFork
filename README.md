@@ -31,31 +31,29 @@ O **MeshMind** adota uma **arquitetura híbrida** orquestrada por um servidor **
 
 ## Instalar
 
-Precisa só de **git** (o instalador cuida do `uv` e do Python `>= 3.11`).
+Precisa só de **git** (o instalador cuida do `uv` e do Python `>= 3.11`). Abra o terminal **na pasta do projeto** e rode:
 
 **Linux e macOS**
 
 ```bash
-git clone https://github.com/mateus-fraga/MeshMind.git && cd MeshMind && sh install.sh --install-deps
+curl -fsSL https://github.com/mateus-fraga/MeshMind/releases/latest/download/install.sh | sh
 ```
 
 **Windows (PowerShell)**
 
 ```powershell
-git clone https://github.com/mateus-fraga/MeshMind.git; cd MeshMind; .\install.ps1 --install-deps
+irm https://github.com/mateus-fraga/MeshMind/releases/latest/download/install.ps1 | iex
 ```
 
-Para instalar as skills e rules em **outro projeto**, passe a pasta e os agentes:
+Com opções (ex.: escolher agentes):
 
 ```bash
-sh install.sh /caminho/do/projeto --para claude,opencode,agy
+curl -fsSL https://github.com/mateus-fraga/MeshMind/releases/latest/download/install.sh | sh -s -- --para claude,agy
 ```
 
-**Para atualizar, rode o mesmo comando.** Ele lembra as escolhas em `.meshmind-skills/install.json` e faz backup automático de edições locais em `.meshmind-skills/previous/`.
+**Para atualizar, rode o mesmo comando.** Ele lembra as escolhas em `.meshmind-skills/install.json` e salva edições locais em `.meshmind-skills/previous/`.
 
-Outros jeitos e detalhes: [instalação em detalhe](docs/installation.md) · [opções do instalador](docs/installation.md#opções) · [conectar MCP no Antigravity](examples/mcp_config.json)
-
-*(Os scripts `install.sh` e `install.ps1` já estão preparados para uso via `curl`/`irm` quando houver release publicada em GitHub Releases.)*
+Outros jeitos e detalhes: [instalação em detalhe](docs/installation.md) · [opções do instalador](docs/installation.md#opções) · [fechar uma versão](docs/installation.md#como-fechar-uma-nova-versão) · [conectar MCP no Antigravity](examples/mcp_config.json)
 
 ---
 

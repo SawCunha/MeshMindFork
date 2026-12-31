@@ -46,9 +46,10 @@ principal() {
   script_dir="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
   versao="${MESHMIND_VERSAO:-}"
 
-  if [ "$versao" = "local" ] || { [ -z "$versao" ] && [ -f "$script_dir/scripts/install_skills.py" ]; }; then
+  if [ "$versao" = "local" ]; then
     aqui="$script_dir"
-    echo "Usando arquivos locais de $aqui"
+    [ -f "$aqui/scripts/install_skills.py" ] || { echo "Erro: MESHMIND_VERSAO=local precisa de scripts/install_skills.py ao lado deste arquivo." >&2; exit 1; }
+    echo "Usando arquivos locais de $aqui (não a versão publicada)"
   else
     case "$versao" in
       ''|v[0-9]*.[0-9]*.[0-9]*) ;;

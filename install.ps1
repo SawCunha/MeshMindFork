@@ -19,9 +19,12 @@ $TmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("meshmind-install-" + [gu
 New-Item -ItemType Directory -Path $TmpDir | Out-Null
 
 try {
-    if ($Version -eq "local" -or (-not $Version -and (Test-Path $LocalInstaller))) {
+    if ($Version -eq "local") {
+        if (-not (Test-Path $LocalInstaller)) {
+            throw "Erro: MESHMIND_VERSAO=local precisa de scripts\install_skills.py ao lado deste arquivo."
+        }
         $Root = $ScriptDir
-        Write-Host "Usando arquivos locais de $Root"
+        Write-Host "Usando arquivos locais de $Root (não a versão publicada)"
     } else {
         $AssetUrl = if ($Version) {
             "https://github.com/$Repo/releases/download/$Version/meshmind-skills.zip"

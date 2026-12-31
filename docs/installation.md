@@ -36,11 +36,33 @@ sh install.sh [PASTA] [opções]
 Rode o mesmo comando novamente:
 
 ```bash
-# De um clone local
-git pull && sh install.sh /caminho/do/projeto --install-deps
+curl -fsSL https://github.com/mateus-fraga/MeshMind/releases/latest/download/install.sh | sh
+```
+
+Para usar uma versão específica publicada:
+
+```bash
+MESHMIND_VERSAO=v0.1.0 curl -fsSL https://github.com/mateus-fraga/MeshMind/releases/latest/download/install.sh | sh
+```
+
+Para testar a partir de um clone local (sem baixar a release):
+
+```bash
+MESHMIND_VERSAO=local sh install.sh /caminho/do/projeto --para claude,agy
 ```
 
 O instalador lembra as escolhas anteriores em `.meshmind-skills/install.json`. Se você tiver editado alguma skill ou rule localmente, a versão anterior é salva automaticamente em **`.meshmind-skills/previous/`** antes de atualizar (nada é apagado).
+
+## Como fechar uma nova versão
+
+1. Atualize `VERSION` (ex.: `0.2.0`).
+2. Adicione a seção `## 0.2.0` correspondente em [CHANGELOG.md](../CHANGELOG.md).
+3. Teste o empacotamento localmente: `uv run --no-project package.py` (gera `dist/meshmind-skills.tar.gz`, `.zip`, `NOTES.md` e `SHA256SUMS`).
+4. Faça commit, crie a tag e dê push:
+   ```bash
+   git tag v0.2.0 && git push origin main --tags
+   ```
+O workflow [publish.yml](../.github/workflows/publish.yml) valida que a tag bate com `VERSION`, empacota os artefatos e publica a GitHub Release com `install.sh`, `install.ps1`, `.tar.gz`, `.zip` e `SHA256SUMS`.
 
 ## Ligar o servidor MCP no Antigravity IDE
 

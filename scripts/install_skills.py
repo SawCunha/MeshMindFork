@@ -46,7 +46,8 @@ AGENTS: dict[str, tuple[str, str, str, str]] = {
     "agy": ("Antigravity (agy)", ".agents/skills", ".agents/rules", "AGENTS.md"),
 }
 
-VERSION = "0.1.0"
+_VERSION_FILE = ROOT / "VERSION"
+VERSION = _VERSION_FILE.read_text(encoding="utf-8").strip() if _VERSION_FILE.is_file() else "0.1.0"
 
 
 def parse_agents(text: str) -> list[str]:
