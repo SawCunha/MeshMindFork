@@ -1,5 +1,7 @@
 # Clothing textures in three styles
 
+The first use downloads the texture tool, about 90 MB. Ask the user together with the sheet, not in the middle of the work.
+
 Made with **MaterialCraft**, from ArtCraft: free, no AI, no input pictures. This page helps to choose a recipe, size it on the garment and keep it readable from far. The user chooses the style; none is the default.
 
 **Contents:** recipes, how to go more realistic, cartoon or wild, color, UV, distance and LOD, licenses, what is missing.
