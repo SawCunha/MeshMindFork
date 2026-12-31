@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import sys
 from pathlib import Path
 
@@ -12,6 +13,7 @@ from meshmind.blender_bridge import find_blender_executable
 from meshmind.gltf_check import find_gltf_validator, inspect_glb
 from meshmind.mcp_server import MeshMindMCPServer
 from meshmind.neural import available_perceptual_backends, create_default_registry
+from meshmind.neural.background import rembg_command
 from meshmind.profiles import list_profiles, load_profile
 from meshmind.sculta_bridge import find_sculta_command
 from meshmind.security import DEFAULT_TOKEN_FILE, ExecutionPolicy, write_token_file
@@ -91,6 +93,10 @@ def main(argv: list[str] | None = None) -> int:
             "profiles": list_profiles(),
             "neural_backends": neural_summary,
             "perceptual_backends": available_perceptual_backends(),
+            "optional_tools": {
+                "rembg": rembg_command(),
+                "materialcraft_cli": shutil.which("materialcraft-cli"),
+            },
         }
         print(json.dumps(status, indent=2))
         return 0

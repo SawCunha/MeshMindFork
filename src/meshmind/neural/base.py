@@ -15,7 +15,7 @@ from typing import Any
 # Background removal MUST remain commercially safe (MIT).
 ALLOWED_BG_REMOVERS: frozenset[str] = frozenset({"birefnet-lite", "rembg", "none"})
 BLOCKED_BG_REMOVERS: frozenset[str] = frozenset(
-    {"bria-rmbg-2.0", "bria_rmbg_2", "rmbg-2.0", "rmbg2"}
+    {"bria-rmbg", "bria-rmbg-2.0", "bria_rmbg_2", "rmbg-2.0", "rmbg2", "bria-rmbg-1.4", "rmbg-1.4"}
 )
 
 
@@ -72,6 +72,12 @@ class BackendSpec:
     supports_pixel_match: bool = False
     supports_prop_sheets: bool = False
     recommended: bool = False
+    # Remover that the tool runs by itself on a picture without transparency, when it is not free.
+    restricted_background_remover: str | None = None
+    # None: always. Otherwise, only when this option is in the command.
+    background_remover_flag: str | None = None
+    # The option that turns it off.
+    background_remover_off_flag: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -88,6 +94,7 @@ class BackendSpec:
             "supports_pixel_match": self.supports_pixel_match,
             "supports_prop_sheets": self.supports_prop_sheets,
             "recommended": self.recommended,
+            "restricted_background_remover": self.restricted_background_remover,
         }
 
 

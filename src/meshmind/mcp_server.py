@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TextIO
@@ -22,7 +23,14 @@ from meshmind.neural import (
     slice_prop_sheet,
 )
 from meshmind.profiles import list_profiles, load_profile
-from meshmind.provenance import is_commercial_safe, write_provenance_for_asset
+from meshmind.neural.pictures import is_turned, open_rgba
+from meshmind.provenance import (
+    CREDIT_LICENSES,
+    is_commercial_safe,
+    normalize_license,
+    sha256_file,
+    write_provenance_for_asset,
+)
 from meshmind.quality_gate import validate_scene_report
 from meshmind.sculta_bridge import MINIMUM_RECOMMENDED_VERSION, ScultaBridge
 from meshmind.security import ExecutionPolicy
@@ -83,6 +91,10 @@ def _tool_spec(
             "required": required or [],
         },
     }
+
+
+def _record_path(mesh: Path) -> Path:
+    return mesh.with_name(f"{mesh.name}.sources.json")
 
 
 class MeshMindMCPServer:
@@ -163,7 +175,8 @@ class MeshMindMCPServer:
                 "neural_generate_asset",
                 "Generate a raw 3D mesh from an image or text prompt using a registered Phase 2 neural "
                 "adapter plugin. Enforces MIT background removal (birefnet-lite/rembg) and explicit "
-                "opt-in for restricted backends (sf3d, hunyuan3d). Generated meshes must still pass "
+                "opt-in for restricted backends (sf3d, hunyuan3d). Pass a picture with a transparent "
+                "background: some backends remove it with a non-commercial model. Generated meshes must still pass "
                 "through the Blender repair/retopo/UV/bake/Quality Gate pipeline.",
                 {
                     "backend_id": {"type": "string", "default": "pixal3d"},
@@ -178,7 +191,17 @@ class MeshMindMCPServer:
                     },
                     "pixel_match": {"type": "boolean", "default": False},
                     "prop_sheet": {"type": "boolean", "default": False},
-                    "accept_restricted_license": {"type": "boolean", "default": False},
+                    "accept_restricted_license": {
+                        "type": "boolean",
+                        "default": False,
+                        "description": "Only when the user agreed to an asset that is not for commercial use.",
+                    },
+                    "image_license_id": {
+                        "type": "string",
+                        "description": "License of the input picture; own-work when the user made it. Without it, "
+                        "the export is not cleared for commercial use.",
+                    },
+                    "image_source_url": {"type": "string", "description": "Page the picture came from."},
                     "blend_in": {
                         "type": "string",
                         "description": "Optional .blend scene to import the generated mesh into.",
@@ -203,7 +226,9 @@ class MeshMindMCPServer:
             _tool_spec(
                 "neural_pixel_match",
                 "Project pixels from a reference image onto front-facing visible UV texels of a mesh "
-                "inside the isolated Blender worker (Phase 2 Pixel Match) and attach to Base Color.",
+                "inside the isolated Blender worker (Phase 2 Pixel Match) and attach to Base Color. Run it after "
+                "uv_unwrap_and_pack and before bake_pbr_maps. Best with a transparent or plain background, "
+                "taken from straight ahead of the chosen view.",
                 {
                     "object_name": {"type": "string"},
                     "reference_image": {"type": "string"},
@@ -216,14 +241,28 @@ class MeshMindMCPServer:
                     "resolution": {"type": "integer", "default": 1024},
                     "blend_strength": {"type": "number", "default": 0.85},
                     "normal_cutoff": {"type": "number", "default": 0.2},
-                    "margin_ratio": {"type": "number", "default": 0.05},
-                    "license_id": {"type": "string", "default": "own-work"},
+                    "margin_ratio": {
+                        "type": "number",
+                        "default": 0.05,
+                        "description": "Only for a picture whose subject cannot be told from the background.",
+                    },
+                    "frame_objects": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Every object that the picture shows, when object_name is one part of it.",
+                    },
+                    "license_id": {
+                        "type": "string",
+                        "description": "License of the picture; own-work when the user made it. Without it, the "
+                        "export is not cleared for commercial use.",
+                    },
+                    "source_url": {"type": "string", "description": "Page the picture came from."},
                     "blend_in": {"type": "string"},
                     "blend_out": {"type": "string"},
                 },
                 required=["object_name", "reference_image", "output_path"],
             ),
-            lambda args: self._run_worker("neural_pixel_match", args),
+            self._handle_neural_pixel_match,
         )
         self._register(
             _tool_spec(
@@ -237,6 +276,11 @@ class MeshMindMCPServer:
                     "cols": {"type": "integer", "minimum": 1},
                     "prefix": {"type": "string", "default": "SM_Prop"},
                     "padding_px": {"type": "integer", "default": 0},
+                    "names": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Final name of each prop (SM_Barrel, ...), row by row, without the empty cells.",
+                    },
                 },
                 required=["image_path", "output_dir", "rows", "cols"],
             ),
@@ -245,8 +289,9 @@ class MeshMindMCPServer:
         self._register(
             _tool_spec(
                 "neural_perceptual_check",
-                "Run optional Phase 2 similarity checks (Chamfer distance between meshes and/or "
-                "image similarity between reference and render) and report installed backends.",
+                "Compare the subject of a reference picture with a render of the same view (one view, not the "
+                "contact sheet), and/or two meshes. Useful to choose between attempts; it does not say "
+                "whether one is good.",
                 {
                     "reference_image": {"type": "string"},
                     "rendered_image": {"type": "string"},
@@ -334,7 +379,7 @@ class MeshMindMCPServer:
                 },
                 required=["path"],
             ),
-            lambda args: self._run_worker("scene_import_mesh", args),
+            self._handle_scene_import_mesh,
         )
         self._register(
             _tool_spec(
@@ -696,6 +741,12 @@ class MeshMindMCPServer:
                         "default": "auto",
                         "description": "auto: every level in FBX, LOD0 only in GLB (glTF has no LOD switch).",
                     },
+                    "source_licenses": {
+                        "type": "object",
+                        "additionalProperties": {"type": "string"},
+                        "description": "License of a picture or texture that was not given before, by file name: "
+                        "{\"photo.png\": \"own-work\"}. Only what the user stated.",
+                    },
                     "license_id": {
                         "type": "string",
                         "description": (
@@ -783,8 +834,6 @@ class MeshMindMCPServer:
 
     def _verify_roundtrip(self, exported_path: Path) -> dict[str, Any]:
         """Re-import exported asset into a clean Blender worker session to verify integrity."""
-        import tempfile
-
         with tempfile.TemporaryDirectory(prefix="meshmind_rt_") as tmp_dir:
             rt_blend = Path(tmp_dir) / "roundtrip.blend"
             imp = self.bridge.run(
@@ -841,49 +890,101 @@ class MeshMindMCPServer:
             background_remover=str(args.get("background_remover", "birefnet-lite")),
             pixel_match=bool(args.get("pixel_match", False)),
             prop_sheet=bool(args.get("prop_sheet", False)),
-            accept_restricted_license=bool(args.get("accept_restricted_license", False)),
+            # Only a real true: the text "false" is also true for bool().
+            accept_restricted_license=args.get("accept_restricted_license") is True,
         )
         result = self.neural.generate(req)
         payload = result.to_dict()
-        if result.ok and result.output_path and args.get("blend_out"):
-            imp_data = self._run_worker(
-                "scene_import_mesh",
-                {
-                    "path": result.output_path,
-                    "blend_in": args.get("blend_in"),
-                    "blend_out": str(args["blend_out"]),
-                    "normalize_on_import": bool(args.get("normalize_on_import", True)),
-                    "pivot": str(args.get("pivot", "bottom_center")),
-                    "scope": str(args.get("scope", "asset")),
-                    "name": args.get("name"),
-                    "source_kind": "neural",
-                    "backend": result.backend_id,
-                    "license": result.license_id,
-                    "sha256": result.metadata.get("output_sha256"),
-                },
-            )
+        payload["next_pipeline_steps"] = []
+        if not result.ok or not result.output_path:
+            return payload
+
+        raw = Path(result.output_path)
+        sources: list[dict[str, Any]] = [{
+            "kind": "neural",
+            "file": raw.name,
+            "backend": result.backend_id,
+            "license": result.license_id,
+            "sha256": sha256_file(raw),
+            "background_remover": str(result.metadata.get("background_remover", req.background_remover)),
+        }]
+        if not result.commercial_safe:
+            sources[0]["commercial_safe"] = "false"
+        if req.seed is not None:
+            sources[0]["seed"] = str(req.seed)
+        if req.image_path is not None:
+            picture = {
+                "kind": "image",
+                "file": req.image_path.name,
+                "license": str(args.get("image_license_id") or "unknown"),
+            }
+            if args.get("image_source_url"):
+                picture["url"] = str(args["image_source_url"])
+            sources.append(picture)
+            if picture["license"] == "unknown":
+                payload["warnings"].append(
+                    "No image_license_id: the export will be recorded as not cleared for commercial use."
+                )
+        # The record goes with the mesh, for whoever imports it later with scene_import_mesh.
+        _record_path(raw).write_text(json.dumps({"sources": sources}, indent=2) + "\n", encoding="utf-8")
+
+        steps = ["mesh_repair", "mesh_retopo", "uv_unwrap_and_pack", "bake_pbr_maps",
+                 "render_preview_views", "mesh_generate_lods", "asset_export", "asset_validate"]
+        if req.pixel_match:
+            steps.insert(3, "neural_pixel_match")
+        if args.get("blend_out"):
+            try:
+                imp_data = self._run_worker(
+                    "scene_import_mesh",
+                    {
+                        "path": str(raw),
+                        "blend_in": args.get("blend_in"),
+                        "blend_out": str(args["blend_out"]),
+                        "normalize_on_import": bool(args.get("normalize_on_import", True)),
+                        "pivot": str(args.get("pivot", "bottom_center")),
+                        "scope": str(args.get("scope", "asset")),
+                        "name": args.get("name"),
+                        "sources": sources,
+                    },
+                )
+            except RuntimeError as exc:
+                # Minutes of GPU are not thrown away because of the import.
+                raise RuntimeError(f"The mesh was generated at {raw}, but the import failed: {exc}") from exc
             payload["blend_out"] = str(args["blend_out"])
             payload["imported_objects"] = imp_data.get("imported_objects", [])
             payload["warnings"] = [*payload["warnings"], *imp_data.get("warnings", [])]
-            payload["next_pipeline_steps"] = [
-                "mesh_repair",
-                "mesh_retopo",
-                "uv_unwrap_and_pack",
-                "bake_pbr_maps",
-                "asset_validate",
-                "asset_export",
-            ]
         else:
-            payload["next_pipeline_steps"] = [
-                "scene_import_mesh",
-                "mesh_repair",
-                "mesh_retopo",
-                "uv_unwrap_and_pack",
-                "bake_pbr_maps",
-                "asset_validate",
-                "asset_export",
-            ]
+            steps.insert(0, "scene_import_mesh")
+        payload["next_pipeline_steps"] = steps
         return payload
+
+    def _handle_neural_pixel_match(self, args: dict[str, Any]) -> dict[str, Any]:
+        picture = Path(str(args["reference_image"]))
+        if not is_turned(picture):
+            return self._run_worker("neural_pixel_match", args)
+        with tempfile.TemporaryDirectory(prefix="meshmind_picture_") as folder:
+            upright = Path(folder) / f"{picture.stem}.png"
+            open_rgba(picture).save(upright)
+            return self._run_worker(
+                "neural_pixel_match", {**args, "reference_image": str(upright), "reference_name": picture.name}
+            )
+
+    def _handle_scene_import_mesh(self, args: dict[str, Any]) -> dict[str, Any]:
+        """A mesh that neural_generate_asset wrote keeps its license, however it is imported."""
+        for origin in ("sources", "source_kind", "script_sha256"):
+            args.pop(origin, None)
+        path = Path(str(args.get("path", "")))
+        # Any record of the folder: the mesh may have been copied under another name.
+        records = sorted(path.parent.glob("*.sources.json")) if path.is_file() else []
+        digest = sha256_file(path) if records else None
+        for record in records:
+            try:
+                sources = json.loads(record.read_text(encoding="utf-8"))["sources"]
+                if sources[0]["sha256"] == digest:
+                    args["sources"] = sources
+            except (OSError, ValueError, KeyError, IndexError, TypeError):
+                continue  # not our file: the mesh stays external, with no known license
+        return self._run_worker("scene_import_mesh", args)
 
     def _handle_neural_slice_prop_sheet(self, args: dict[str, Any]) -> dict[str, Any]:
         return slice_prop_sheet(
@@ -893,10 +994,16 @@ class MeshMindMCPServer:
             cols=int(args["cols"]),
             prefix=str(args.get("prefix", "SM_Prop")),
             padding_px=int(args.get("padding_px", 0)),
+            names=[str(n) for n in args.get("names") or []],
         )
 
     def _handle_neural_perceptual_check(self, args: dict[str, Any]) -> dict[str, Any]:
         out: dict[str, Any] = {}
+        for pair in (("reference_image", "rendered_image"), ("mesh_a_path", "mesh_b_path")):
+            if bool(args.get(pair[0])) != bool(args.get(pair[1])):
+                raise ValueError(f"{pair[0]} and {pair[1]} go together.")
+        if not args.get("reference_image") and not args.get("mesh_a_path"):
+            raise ValueError("Pass reference_image and rendered_image, or mesh_a_path and mesh_b_path.")
         if args.get("reference_image") and args.get("rendered_image"):
             out["image_similarity"] = check_image_similarity(
                 Path(args["reference_image"]),
@@ -959,27 +1066,39 @@ class MeshMindMCPServer:
                 )
         if args.get("write_provenance", True):
             sources = export_data.get("sources", [])
+            said = {str(k): str(v) for k, v in dict(args.get("source_licenses") or {}).items()}
+            for source in sources:
+                # Completes what nobody had said. A known license, or the one of a generator, stays.
+                if source.get("kind") in {"texture", "image"} and source.get("license", "unknown") == "unknown":
+                    source["license"] = said.get(str(source.get("file")), "unknown")
             external = [s for s in sources if s.get("kind") == "external"]
             neural_sources = [s for s in sources if s.get("kind") == "neural"]
-            # Nobody but the user knows the license of a file that came from outside,
-            # and a restricted texture or restricted neural backend (sf3d, hunyuan3d)
-            # cannot be cleared as commercial_safe by passing license_id on export.
+            # Nobody but the user knows the license of a file that came from outside, and a
+            # restricted texture, picture or backend cannot be cleared by passing license_id here.
             unclear = [
                 s for s in sources
-                if s.get("kind") in {"texture", "neural"}
-                and not is_commercial_safe(s.get("license", "unknown"))
+                if s.get("kind") in {"texture", "image", "neural"}
+                and (s.get("commercial_safe") == "false" or not is_commercial_safe(s.get("license", "unknown")))
             ]
-            if external or unclear:
-                default_license = (
-                    neural_sources[0].get("license", "unknown")
-                    if neural_sources and not external
-                    else "unknown"
-                )
+            restricted = [s for s in unclear if s.get("kind") == "neural"]
+            if restricted and not external:
+                default_license = restricted[0].get("license", "unknown")
+            elif external or unclear:
+                default_license = "unknown"
             elif neural_sources:
-                neural_licenses = {s.get("license", "MIT") for s in neural_sources}
-                default_license = next(iter(neural_licenses)) if len(neural_licenses) == 1 else "MIT"
+                default_license = neural_sources[0].get("license", "MIT")
             else:
                 default_license = "procedural-blender"
+            notes = [
+                f"Not cleared for commercial use because of the {s.get('kind')} '{s.get('file', '?')}': "
+                f"license {s.get('license', 'unknown')}."
+                + (" If you know it, export again with source_licenses." if s.get("license", "unknown") == "unknown" else "")
+                for s in unclear
+            ] + [
+                f"Name the author of '{s.get('file', '?')}' ({s['license']}): {s.get('url', 'the page it came from')}."
+                for s in sources
+                if normalize_license(s.get("license", "")) in CREDIT_LICENSES
+            ]
             default_backend = (
                 f"neural_{neural_sources[0].get('backend', 'unknown')}"
                 if neural_sources and not args.get("backend")
@@ -1000,7 +1119,8 @@ class MeshMindMCPServer:
                 # or neural backend whose recorded license is restricted.
                 commercial_safe=False if unclear else None,
                 sources=sources,
-                seed=args.get("seed"),
+                seed=args.get("seed", next((int(s["seed"]) for s in neural_sources if s.get("seed")), None)),
+                notes=notes or None,
                 upstream_generator=default_upstream,
                 upstream_version=args.get("upstream_version"),
                 upstream_script_sha256=args.get("upstream_script_sha256"),

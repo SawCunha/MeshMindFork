@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "meshmind"
-version = "0.4.0"
+version = "0.4.1"
 description = "Automated 3D asset generation and games_pc quality pipeline with MCP and isolated Blender 5.2 LTS worker."
 readme = "README.md"
 license = { text = "Apache-2.0" }
@@ -30,6 +30,7 @@ qa = [
     "trimesh>=4.4",
     "numpy>=1.26",
     "scipy>=1.13",
+    "pillow>=10.0",
 ]
 mcp = [
     "mcp>=1.2",

@@ -20,18 +20,24 @@ BUILTIN_BACKENDS: tuple[BackendSpec, ...] = (
     BackendSpec(
         id="pixal3d",
         name="Pixal3D",
-        description="Image-to-3D mesh + PBR GLB via C++/GGML (no nvdiffrast/flash-attn/spconv).",
+        description="Image-to-3D mesh + PBR GLB, close to the pixels of the picture.",
         modalities=("image",),
         output_format="glb",
-        vram_gb=8,
-        hardware="NVIDIA / AMD ROCm / Apple Silicon (C++/GGML)",
+        vram_gb=18,
+        hardware="NVIDIA GPU on Linux, less memory with --low_vram (official); ports for AMD ROCm and Apple Silicon",
         license=BackendLicenseInfo(
             license_id="MIT",
             commercial_safe=True,
             default_enabled=True,
             requires_opt_in=False,
+            restrictions=(
+                "Without a transparent background in the picture, it runs BRIA RMBG-2.0 (CC BY-NC 4.0). "
+                "Its GLB export uses nvdiffrast, whose own license limits it to non-commercial use. "
+                "The model card on Hugging Face is marked as not available in the EU."
+            ),
         ),
-        homepage="https://github.com/mateus-fraga/MeshMind#trilha-neural",
+        homepage="https://github.com/TencentARC/Pixal3D",
+        restricted_background_remover="briaai/RMBG-2.0",
         env_var="MESHMIND_PIXAL3D_CMD",
         supports_pixel_match=True,
         supports_prop_sheets=True,
@@ -40,7 +46,7 @@ BUILTIN_BACKENDS: tuple[BackendSpec, ...] = (
     BackendSpec(
         id="trellis2",
         name="TRELLIS.2",
-        description="4B image-to-3D mesh + full PBR GLB. Must use BiRefNet-lite or rembg (MIT).",
+        description="4B image-to-3D mesh + full PBR GLB. The official repository has no command line: needs a wrapper script.",
         modalities=("image",),
         output_format="glb",
         vram_gb=24,
@@ -51,11 +57,13 @@ BUILTIN_BACKENDS: tuple[BackendSpec, ...] = (
             default_enabled=True,
             requires_opt_in=False,
             restrictions=(
-                "Check gated upstream encoder terms (e.g. DINOv3) before downloading weights. "
-                "Never pair with BRIA RMBG-2.0 (CC BY-NC 4.0)."
+                "Without a transparent background in the picture, it runs BRIA RMBG-2.0 (CC BY-NC 4.0). "
+                "Its GLB export uses nvdiffrast, whose own license limits it to non-commercial use, and "
+                "the DINOv3 encoder has terms of its own: check both."
             ),
         ),
-        homepage="https://github.com/microsoft/trellis.2",
+        homepage="https://github.com/microsoft/TRELLIS.2",
+        restricted_background_remover="briaai/RMBG-2.0",
         env_var="MESHMIND_TRELLIS2_CMD",
         supports_pixel_match=True,
         supports_prop_sheets=False,
@@ -74,8 +82,11 @@ BUILTIN_BACKENDS: tuple[BackendSpec, ...] = (
             commercial_safe=True,
             default_enabled=True,
             requires_opt_in=False,
+            restrictions="Its --rmbg option runs BRIA RMBG-1.4, which is not for commercial use.",
         ),
         homepage="https://github.com/wgsxm/PartCrafter",
+        restricted_background_remover="briaai/RMBG-1.4",
+        background_remover_flag="--rmbg",
         env_var="MESHMIND_PARTCRAFTER_CMD",
         supports_pixel_match=False,
         supports_prop_sheets=True,
@@ -93,8 +104,14 @@ BUILTIN_BACKENDS: tuple[BackendSpec, ...] = (
             commercial_safe=True,
             default_enabled=True,
             requires_opt_in=False,
+            restrictions=(
+                "Without a transparent background in the picture, it runs the default model of rembg, "
+                "which in recent versions is BRIA RMBG-2.0 (CC BY-NC 4.0)."
+            ),
         ),
-        homepage="https://github.com/vast-ai-research/triposr",
+        homepage="https://github.com/VAST-AI-Research/TripoSR",
+        restricted_background_remover="the default of rembg (briaai/RMBG-2.0)",
+        background_remover_off_flag="--no-remove-bg",
         env_var="MESHMIND_TRIPOSR_CMD",
         supports_pixel_match=True,
         supports_prop_sheets=False,
@@ -184,7 +201,7 @@ class NeuralRegistry:
                 adapter.unavailable_reason()
                 if adapter is not None
                 else (
-                    f"Command env {spec.env_var} is set, but no adapter plugin is registered yet."
+                    f"Command env {spec.env_var} was set after the server started: restart it."
                     if env_configured
                     else f"No local adapter plugin installed. Set {spec.env_var} when configured."
                 )
