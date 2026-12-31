@@ -11,8 +11,12 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from meshmind.mcp_server import MeshMindMCPServer
-from meshmind.neural import (
+SRC_DIR = Path(__file__).resolve().parent.parent / "src"
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
+
+from meshmind.mcp_server import MeshMindMCPServer  # noqa: E402
+from meshmind.neural import (  # noqa: E402
     NeuralAdapter,
     NeuralRequest,
     NeuralResult,
@@ -23,7 +27,7 @@ from meshmind.neural import (
     slice_prop_sheet,
     validate_background_remover,
 )
-from meshmind.neural.subprocess_adapter import parse_command_template, render_command
+from meshmind.neural.subprocess_adapter import parse_command_template, render_command  # noqa: E402
 
 
 class _DummyAdapter(NeuralAdapter):
