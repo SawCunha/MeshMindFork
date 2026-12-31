@@ -1,6 +1,6 @@
 """Advanced geometry QA checks: floaters detection and Hausdorff distance.
 
-Uses `trimesh` + `numpy` (and optionally `open3d` / `scipy`) when installed.
+Uses `trimesh` + `numpy` when installed.
 Degrades gracefully with clear availability flags when optional packages are absent.
 """
 
@@ -228,29 +228,15 @@ def compute_hausdorff_distance(
     except (OSError, ValueError, RuntimeError) as exc:
         return HausdorffReport(available=True, backend="trimesh", error=f"{type(exc).__name__}: {exc}")
 
-    pts_a, _ = mesh_a.sample(samples, return_index=True)
-    pts_b, _ = mesh_b.sample(samples, return_index=True)
+    # Point to surface: between two clouds of samples, a mesh would be centimeters away from itself.
+    def points(mesh: Any) -> Any:
+        spread, _ = mesh.sample(samples, return_index=True)
+        corners = mesh.vertices[np.linspace(0, len(mesh.vertices) - 1, min(samples, len(mesh.vertices))).astype(int)]
+        return np.concatenate([spread, corners])
 
-    # Prefer Open3D or SciPy KD-tree when available; fall back to chunked NumPy pairwise distance.
-    try:
-        import open3d as o3d  # type: ignore[import-not-found]
-
-        pcd_a = o3d.geometry.PointCloud(o3d.utility.Vector3dVector(pts_a))
-        pcd_b = o3d.geometry.PointCloud(o3d.utility.Vector3dVector(pts_b))
-        d_ab = np.asarray(pcd_a.compute_point_cloud_distance(pcd_b))
-        d_ba = np.asarray(pcd_b.compute_point_cloud_distance(pcd_a))
-        backend = "open3d"
-    except ImportError:
-        try:
-            from scipy.spatial import cKDTree  # type: ignore[import-not-found]
-
-            d_ab, _ = cKDTree(pts_b).query(pts_a)
-            d_ba, _ = cKDTree(pts_a).query(pts_b)
-            backend = "trimesh+scipy"
-        except ImportError:
-            d_ab = _chunked_min_distances(np, pts_a, pts_b)
-            d_ba = _chunked_min_distances(np, pts_b, pts_a)
-            backend = "trimesh+numpy"
+    d_ab = _distance_to_surface(np, points(mesh_a), mesh_b.triangles)
+    d_ba = _distance_to_surface(np, points(mesh_b), mesh_a.triangles)
+    backend = "trimesh+numpy"
 
     max_dist = float(max(np.max(d_ab), np.max(d_ba)))
     mean_dist = float(0.5 * (np.mean(d_ab) + np.mean(d_ba)))
@@ -263,14 +249,40 @@ def compute_hausdorff_distance(
     )
 
 
-def _chunked_min_distances(np: Any, a: Any, b: Any, chunk_size: int = 256) -> Any:
-    mins = np.empty(len(a), dtype=np.float64)
-    for start in range(0, len(a), chunk_size):
-        chunk = a[start : start + chunk_size]
-        diff = chunk[:, None, :] - b[None, :, :]
-        dist_sq = np.sum(diff * diff, axis=2)
-        mins[start : start + chunk_size] = np.sqrt(np.min(dist_sq, axis=1))
-    return mins
+def _distance_to_surface(np: Any, points: Any, triangles: Any, chunk_size: int = 128) -> Any:
+    """Exact distance from each point to the nearest triangle."""
+    center = triangles.mean(axis=1)
+    radius = np.linalg.norm(triangles - center[:, None, :], axis=2).max(axis=1)
+    out = np.empty(len(points), dtype=np.float64)
+    for start in range(0, len(points), chunk_size):
+        chunk = points[start : start + chunk_size]
+        to_center = np.linalg.norm(chunk[:, None, :] - center[None, :, :], axis=2)
+        # A triangle farther than the nearest center, even at its closest corner, cannot win.
+        point_id, tri_id = np.nonzero(to_center - radius <= to_center.min(axis=1)[:, None])
+        found = np.full(len(chunk), np.inf)
+        np.minimum.at(found, point_id, _point_triangle_distance(np, chunk[point_id], triangles[tri_id]))
+        out[start : start + chunk_size] = found
+    return out
+
+
+def _point_triangle_distance(np: Any, p: Any, tri: Any) -> Any:
+    """Distance of each point to the triangle in the same row: to the plane inside, to the edges outside."""
+
+    def dot(u: Any, v: Any) -> Any:
+        return np.einsum("ij,ij->i", u, v)
+
+    best = np.full(len(p), np.inf)
+    normal = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    size = np.linalg.norm(normal, axis=1)
+    inside = size > 1e-18
+    for i in range(3):
+        start, edge = tri[:, i], tri[:, (i + 1) % 3] - tri[:, i]
+        length = np.maximum(dot(edge, edge), 1e-30)
+        along = np.clip(dot(p - start, edge) / length, 0.0, 1.0)
+        best = np.minimum(best, np.linalg.norm(p - start - along[:, None] * edge, axis=1))
+        inside &= dot(np.cross(edge, p - start), normal) >= 0
+    plane = np.abs(dot(p - tri[:, 0], normal)) / np.maximum(size, 1e-30)
+    return np.where(inside, plane, best)
 
 
 def evaluate_advanced_geometry_issues(
