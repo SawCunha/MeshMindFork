@@ -60,7 +60,7 @@ flowchart TD
 - **Backends candidatos (plugáveis, sem pesos no repositório):**
   | Modelo | Entrada | Saída | VRAM / Backend | Status / Licença para Uso Comercial |
   | :--- | :--- | :--- | :--- | :--- |
-  | **Pixal3D** *(padrão recomendado)* | Imagem | Mesh + PBR (GLB) | C++/GGML (NVIDIA, AMD ROCm, Apple Silicon — sem `nvdiffrast`/`flash-attn`/`spconv`) | **Padrão — MIT** (código + *flow weights*). Livre para uso comercial. |
+  | **Pixal3D** *(padrão recomendado)* | Imagem | Mesh + PBR (GLB) | GPU NVIDIA no Linux; há versões de terceiros para AMD ROCm e Apple Silicon | **Padrão — MIT**. Só livre para uso comercial com a imagem **já recortada**: sem transparência, ele usa o `BRIA RMBG-2.0` (`CC BY-NC 4.0`). |
   | **TRELLIS.2** (4B) *(padrão recomendado)* | Imagem | Mesh + PBR completo (GLB) | ≥ 24 GB VRAM | **Padrão — MIT** *(obrigatório trocar o removedor de fundo `BRIA RMBG-2.0` [`CC BY-NC 4.0`] por **`BiRefNet-lite` (MIT)** ou **`rembg` (MIT)**; checar deps NVIDIA `nvdiffrast` e termos *gated* do **`DINOv3`**)*. |
   | **TRELLIS v1** (2B) | Imagem / Texto | Mesh / GLB / 3DGS | ~16–24 GB VRAM | **MIT** — livre para uso comercial. |
   | **PartCrafter** | Imagem | Meshes segmentadas por partes | ≥ 8 GB VRAM | **MIT** — ótimo para ativos editáveis por partes. |
@@ -206,7 +206,7 @@ Em vez de depender somente de código `bpy` livre, o servidor MCP exporá **ferr
 | **Materiais & PBR** | `Principled BSDF`, texturas *baked* (PNG/JPG), *color spaces* (`sRGB` vs `Non-Color`), empacotamento `ORM`, convenção Normal (OpenGL vs DirectX), *gloss* vs *roughness* e resoluções mistas | Blender API, validação estilo `pbr_set.py` (`scenario-labs/skills`) |
 | **Conformidade de Arquivo** | Schema glTF 2.0, perfis JSON (3D Commerce), USD/USDZ, integridade de buffers, **`extensions_required`** e **reimportação *round-trip*** em Blender *background* | `glTF-Validator`, `glTF Asset Auditor`, `glTF-Transform`, `meshoptimizer`, `usdchecker` |
 | **Licença & Proveniência** | Gera `.provenance.json` com backend, versão, *seed*, hash e flag **`commercial_safe`** | Pipeline interno MeshMind |
-| **Revisão Visual Independente** | *Review round* com subagente revisor separado (**"fresh eye"**, sem ver o código que gerou a malha) avaliando *contact sheet* (colorido, *clay*, ***culling* magenta** e close-ups) + métricas CLIP/LPIPS/Chamfer Distance (Fase 2) | Render 4 ângulos + CLIP / LPIPS / Chamfer Distance |
+| **Revisão Visual Independente** | *Review round* com subagente revisor separado (**"fresh eye"**, sem ver o código que gerou a malha) avaliando *contact sheet* (colorido, *clay*, ***culling* magenta** e close-ups) + silhueta, SSIM e distância de Chamfer (Fase 2; CLIP e LPIPS ainda não são usados) | Render 4 ângulos + `neural_perceptual_check` |
 
 ---
 
@@ -235,7 +235,7 @@ Em vez de depender somente de código `bpy` livre, o servidor MCP exporá **ferr
 - **Fase 1 — Núcleo MCP + Blender + Pipeline `games_pc`** *(concluída)*
   - Estrutura open-source (`Apache-2.0` ou `MIT` + `NOTICE`), perfis em JSON (`games_pc`), servidor MCP por `stdio`, sem porta aberta (`blender_exec_python` opt-in; token `0600` + `HMAC-SHA256` prontos para um transporte por socket), integração Blender 5.2 LTS headless/socket com testes em CI, ferramentas de reparo/retopologia/UV/bake ORM, *Quality Gate* automatizado (`bmesh`/`Trimesh` + `glTF-Validator` + `.provenance.json`), preview 4 vistas com *review round* independente ("fresh eye") e exportação `GLB`/`FBX`.
 - **Fase 2 — Adaptadores Neurais (Imagem/Texto → 3D)** *(concluída)*
-  - Interface de *plugins* **sem pesos no repositório**, priorizando backends MIT (**`Pixal3D`**, **`TRELLIS.2`** com `BiRefNet-lite`/`rembg`, **`PartCrafter`**, **`TripoSR`**), mantendo **`Hunyuan3D`** e **`SF3D`** apenas como opt-in com aviso explícito. Incluir **Pixel Match**, **Prop Sheets**, *delighting* e validação perceptual (CLIP/LPIPS).
+  - Interface de *plugins* **sem pesos no repositório**, priorizando backends MIT (**`Pixal3D`**, **`TRELLIS.2`** com `BiRefNet-lite`/`rembg`, **`PartCrafter`**, **`TripoSR`**), mantendo **`Hunyuan3D`** e **`SF3D`** apenas como opt-in com aviso explícito. Incluir **Pixel Match**, **Prop Sheets**, *delighting* e medidas de semelhança (silhueta, SSIM, Chamfer).
 - **Fase 3 — Multi-Perfil e Otimização Avançada**
   - Ativar perfis `web_ar` (KTX2 + Meshopt/Draco via `glTF-Transform`/`meshoptimizer` + preview `<model-viewer>`), `mobile`, `vr`, `print_3d` (`.3mf`, opcional `build123d` para peças mecânicas exatas) e `vfx` (`.usd`/`.usdz` + `usdchecker`).
 

@@ -7,7 +7,7 @@
 ![Blender](https://img.shields.io/badge/Blender-5.2%20LTS-orange)
 ![MCP](https://img.shields.io/badge/interface-MCP-purple)
 
-> **Status do projeto:** **Fases 1 e 2 concluídas (`v0.4.0`)** — núcleo MCP (`stdio`), perfil `games_pc`, segurança (`--disable-autoexec`, `blender_exec_python` *opt-in*), `.provenance.json`, *Quality Gate* (`bmesh`/`trimesh`/`scipy`/`gltf-validator`), integração **Sculta (`v0.6.0+`, MIT) → Blender**, **adaptadores neurais plugáveis** (`Pixal3D`, `TRELLIS.2`, `PartCrafter`, `TripoSR` MIT + *opt-in* `SF3D`/`Hunyuan3D`), **Pixel Match**, **Prop Sheets**, *delighting* de albedo, validação perceptual/Chamfer, *bake* Cycles/ORM, preview 4 vistas e exportação `GLB`/`FBX` com verificação *round-trip*.
+> **Status do projeto:** **Fases 1 e 2 concluídas (`v0.4.1`)** — núcleo MCP (`stdio`), perfil `games_pc`, segurança (`--disable-autoexec`, `blender_exec_python` *opt-in*), `.provenance.json`, *Quality Gate* (`bmesh`/`trimesh`/`scipy`/`gltf-validator`), integração **Sculta (`v0.6.0+`, MIT) → Blender**, **adaptadores neurais plugáveis** (`Pixal3D`, `TRELLIS.2`, `PartCrafter`, `TripoSR` MIT + *opt-in* `SF3D`/`Hunyuan3D`), **Pixel Match**, **Prop Sheets**, *delighting* de albedo, validação perceptual/Chamfer, *bake* Cycles/ORM, preview 4 vistas e exportação `GLB`/`FBX` com verificação *round-trip*.
 
 ---
 
@@ -81,7 +81,7 @@ Se preferir sem paradas, diga "pode fazer direto". Mesmo assim, ele pergunta o q
 | | Nome | Para quê |
 | :-- | :-- | :-- |
 | Skill | `meshmind-asset` | **Comece por aqui.** Cria um prop do pedido à entrega, chamando as outras |
-| Skill | `meshmind-shape` | Só a forma, em rodadas rápidas no Sculta |
+| Skill | `meshmind-shape` | Só a forma, em rodadas rápidas no Sculta ou a partir de uma imagem |
 | Skill | `meshmind-finish` | Conserta, aplica texturas CC0 ou suas, faz LODs, valida e exporta uma malha que já existe |
 | Skill | `meshmind-unity` | Leva o asset para a Unity: LOD Group, Mask Map, lightmap, Avatar |
 | Skill | `meshmind-rig-check` | Confere à mão um rig de personagem |
@@ -99,6 +99,8 @@ A especificação completa da arquitetura, regras de topologia/UV/PBR, contratos
 - **[MESHMIND.md](./MESHMIND.md)**
 
 Para criar ou mudar uma skill, siga **[docs/skills.md](./docs/skills.md)**: construção e validação.
+
+Para criar modelos a partir de imagens, instale um gerador e ligue-o: **[docs/neural.md](./docs/neural.md)**.
 
 ---
 

@@ -93,3 +93,4 @@ A primeira partida baixa o servidor e as dependências, e pode demorar.
 | `MESHMIND_BLENDER_TIMEOUT` | Limite de cada etapa do Blender, em segundos |
 | `MESHMIND_GLTF_VALIDATOR` | Pasta do pacote npm `gltf-validator`, se não for global |
 | `MESHMIND_ALLOW_EXEC_PYTHON=1` | Libera `blender_exec_python` |
+| `MESHMIND_<GERADOR>_CMD` e outras | Geradores a partir de imagem: [neural.md](neural.md) |
