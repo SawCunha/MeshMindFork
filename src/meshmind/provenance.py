@@ -23,6 +23,26 @@ COMMERCIAL_SAFE_LICENSES = {
 }
 
 
+# With these, the asset can be sold as long as the author is named.
+CREDIT_LICENSES = {"cc-by-4.0", "cc-by-3.0"}
+LICENSE_ALIASES = {
+    "cc0": "cc0-1.0",
+    "public domain": "cc0-1.0",
+    "domínio público": "cc0-1.0",
+    "own work": "own-work",
+    "mit license": "mit",
+    "apache 2.0": "apache-2.0",
+    "apache license 2.0": "apache-2.0",
+    "cc by 4.0": "cc-by-4.0",
+    "cc-by": "cc-by-4.0",
+}
+
+
+def normalize_license(license_id: str) -> str:
+    text = " ".join(license_id.strip().lower().split())
+    return LICENSE_ALIASES.get(text, text)
+
+
 def sha256_file(path: Path, chunk_size: int = 1024 * 1024) -> str:
     digest = hashlib.sha256()
     with Path(path).open("rb") as fh:
@@ -58,7 +78,7 @@ class ProvenanceRecord:
 def is_commercial_safe(license_id: str, explicit_override: bool | None = None) -> bool:
     if explicit_override is not None:
         return bool(explicit_override)
-    return license_id.strip().lower() in COMMERCIAL_SAFE_LICENSES
+    return normalize_license(license_id) in COMMERCIAL_SAFE_LICENSES | CREDIT_LICENSES
 
 
 def build_provenance(
@@ -83,12 +103,12 @@ def build_provenance(
         raise FileNotFoundError(f"Asset file not found for provenance hashing: {path}")
     safe = is_commercial_safe(license_id, commercial_safe)
     default_notes = list(notes or [])
-    if not safe:
+    if not is_commercial_safe(license_id):
         default_notes.append(
             f"License '{license_id}' is not known to allow commercial use. "
             "Export again with license_id once the license of every source is confirmed."
         )
-    elif backend == "procedural_blender" and not sources and not default_notes:
+    elif safe and backend == "procedural_blender" and not sources and not default_notes:
         default_notes.append(
             "Generated procedurally via isolated Blender subprocess; "
             "output 3D asset is free for commercial use."

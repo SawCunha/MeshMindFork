@@ -107,7 +107,7 @@ def find_gltf_validator() -> tuple[str, ...] | None:
     if npm and not folders[0]:
         try:
             root = subprocess.run(
-                [npm, "root", "-g"], capture_output=True, text=True, timeout=20, check=False
+                [npm, "root", "-g"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20, check=False
             )
             folders.append(str(Path(root.stdout.strip()) / "gltf-validator"))
         except (OSError, subprocess.TimeoutExpired):
@@ -126,6 +126,7 @@ def run_gltf_validator(path: Path, timeout_seconds: int = 60) -> dict[str, Any] 
     try:
         proc = subprocess.run(
             [*command, str(path)],
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             encoding="utf-8",

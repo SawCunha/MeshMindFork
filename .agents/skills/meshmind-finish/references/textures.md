@@ -3,12 +3,12 @@
 | The user wants | Source |
 | :-- | :-- |
 | Real wood, stone, rust, fabric | A CC0 site: "Download" below |
-| A material of their own, with a color or wear to adjust | MaterialCraft: "Create" below |
+| Wood, metal, stone or fabric in a color and wear of their choice | ArtCraft: "Create" below |
 | A stylized look | Flat colors with good bevels, no texture |
 | Relief that follows the shape (a carved emblem) | A dense mesh: `surface-detail.md` |
 | Paint that depends on the place (a scratch near the lock) | A person painting in TextureCraft, ArmorPaint or Krita, after the UV |
 
-Phase 1 does not use generative models for textures.
+No generative model is used for textures.
 
 ## Download
 
@@ -33,16 +33,21 @@ Read in December 2026. Terms change: for a site outside the first two rows, open
 
 ## Create
 
-**MaterialCraft**, from ArtCraft (free, MIT or Apache-2.0), makes tiling materials from a node graph, without AI, and runs without a window:
+`meshmind:texture_create` makes the set with **MaterialCraft**, from ArtCraft (free, MIT or Apache-2.0, no AI), and returns the arguments of `material_from_textures`:
 
-```
-materialcraft-cli export wood.sbs out --depth 8 --pattern '$(identifier)'
-materialcraft-cli render wood.sbs sphere.png --scene sphere
-```
+| `material` | What it is |
+| :-- | :-- |
+| `wood` | Five old boards with grain, knots and joints |
+| `metal` | Hammered metal. Without `color`, dark iron; `#b08a3e` with `wear: 0.1` is brass, `#8f9499` is steel |
+| `stone` | Rough rock with cracks and, with more `wear`, lichen. No blocks: model the joints |
+| `fabric` | Plain weave, like burlap or linen |
 
-- Version 0.5.0 has only basic nodes and no ready wood or metal. The MeshMind repository has two graphs built by script, old boards and wrought iron: https://github.com/mateus-fraga/MeshMind/tree/main/examples/materialcraft. Change the colors there before building one from nothing.
-- The normal map is OpenGL. Write `license_id: "own-work"`.
-- Look at a 2x2 mosaic: a knot that catches the eye gives the repetition away.
+- **Not installed?** The error brings the command. Say what it is and its size, and run it only after the user agrees.
+- `color` is the mean color of the result. Agree on it with the user, in words and in hex.
+- Show the `preview` at `size: 512`, about a minute, before the final 1024. While it answers `running`, call it again with the same arguments.
+- Look at the color map as a 2x2 mosaic: a knot that catches the eye gives the repetition away. Another `seed` draws another one.
+- **The user has a material made in MaterialCraft?** Pass the `.sbs` or `.mcmat` in `graph_path`, with `graph_inputs` for its sliders. Ask who made it before writing `license_id`, and which normal it writes.
+- The `.sbs` stays beside the maps and opens in MaterialCraft, for whoever wants to adjust it by hand.
 
 **TextureCraft**, from the same family, puts materials on a GLB that already has UVs, by hand or with its CLI (`--help`). Use it for painting and masks; `meshmind:material_from_textures` is the shorter way for a whole material.
 

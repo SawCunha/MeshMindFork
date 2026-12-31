@@ -140,7 +140,8 @@ def track(event: dict) -> dict | None:
     note = None
     if tool == "sculta_preview" and result.get("preview"):
         note = (
-            f"Open {result['preview']} and look at it. Then show it to the user with the measures and wait for "
+            f"Open {result['preview']} and look at it. Then show it to the user with the measures and "
+            "the page of model_viewer, and wait for "
             "approval of the shape before UV and bake, unless they asked to go straight to the end."
         )
     elif tool == "neural_generate_asset" and result.get("ok"):

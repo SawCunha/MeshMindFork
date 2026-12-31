@@ -8,10 +8,13 @@ import sys
 from pathlib import Path
 
 from meshmind import __version__
+from meshmind.artcraft import find_materialcraft
+from meshmind.artcraft import install as install_materialcraft
 from meshmind.blender_bridge import find_blender_executable
 from meshmind.gltf_check import find_gltf_validator, inspect_glb
 from meshmind.mcp_server import MeshMindMCPServer
 from meshmind.neural import available_perceptual_backends, create_default_registry
+from meshmind.neural.background import rembg_command
 from meshmind.profiles import list_profiles, load_profile
 from meshmind.sculta_bridge import find_sculta_command
 from meshmind.security import DEFAULT_TOKEN_FILE, ExecutionPolicy, write_token_file
@@ -41,6 +44,9 @@ def _build_parser() -> argparse.ArgumentParser:
     inspect = sub.add_parser("inspect-glb", help="Inspect a GLB 2.0 file.")
     inspect.add_argument("path", type=Path)
 
+    artcraft = sub.add_parser("artcraft", help="Textures with MaterialCraft, from ArtCraft (free).")
+    artcraft.add_argument("action", choices=["install", "status"], help="install downloads it to ~/.meshmind/tools.")
+
     init_token = sub.add_parser(
         "init-token", help="Generate a 0600 local MCP authentication token file."
     )
@@ -67,6 +73,15 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(load_profile(args.name).raw, indent=2))
         return 0
 
+    if args.command == "artcraft":
+        try:
+            program = str(install_materialcraft()) if args.action == "install" else find_materialcraft()
+        except (OSError, RuntimeError) as exc:
+            print(f"Not installed: {exc}", file=sys.stderr)
+            return 1
+        print(json.dumps({"materialcraft_cli": program}, indent=2))
+        return 0
+
     if args.command == "doctor":
         blender_bin = find_blender_executable()
         validator = find_gltf_validator()
@@ -76,6 +91,7 @@ def main(argv: list[str] | None = None) -> int:
                 "id": b["id"],
                 "available": b["available"],
                 "commercial_safe": b["license"]["commercial_safe"],
+                "commercial_safe_as_configured": b["commercial_safe_as_configured"],
                 "requires_opt_in": b["license"]["requires_opt_in"],
                 "env_var": b["env_var"],
             }
@@ -91,6 +107,10 @@ def main(argv: list[str] | None = None) -> int:
             "profiles": list_profiles(),
             "neural_backends": neural_summary,
             "perceptual_backends": available_perceptual_backends(),
+            "optional_tools": {
+                "rembg": rembg_command(),
+                "materialcraft_cli": find_materialcraft(),
+            },
         }
         print(json.dumps(status, indent=2))
         return 0

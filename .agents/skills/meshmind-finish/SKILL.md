@@ -11,7 +11,7 @@ Settle before starting: the final name (`SM_CoffeeTable`), the category, the tex
 
 **No word about the texture?** If the work includes texturing and neither the request nor a model sheet says which texture each material gets, ask before the UV, with two or three options per material. Do not fall back to flat color in silence. The same goes for parts that should be separate.
 
-**The mesh came from the user?** Ask where it came from, because the license goes into the record at export. No answer: export without `license_id` and say that it is recorded as not cleared for commercial use. Work on a copy: `blend_out` in the output folder. Do only what was asked: someone who wants LODs did not ask for new textures. Then skip the steps below that do not apply, and still finish with "Export and validate", so that what comes back can be used.
+**The mesh came from the user?** Ask where it came from, because the license goes into the record at export. No answer: export without `license_id` and say that it is recorded as not cleared for commercial use. Work on a copy: `blend_out` in `source/`. Final files go to `delivery/`, tests to `work/`. Do only what was asked: someone who wants LODs did not ask for new textures. Then skip the steps below that do not apply, and still finish with "Export and validate", so that what comes back can be used.
 
 **"Too heavy" has two meanings.** Triangles cost time to draw; textures make most of the size of the file. Measure both with `scripts/check_glb.py`, say which one weighs, and reduce that one. Smaller textures need a new bake at that size.
 
@@ -22,11 +22,11 @@ Every tool reads `blend_in` and writes `blend_out`. Pass both, with the same pat
 1. **Get the shape in.** From Sculta: `meshmind:sculta_prototype_to_blender` with `name` set to the final name (`SM_CoffeeTable`): brings every part, in place, joined into one object with the pivot at the base. One object means one atlas and one material. An existing mesh: `meshmind:scene_import_mesh`, or its `.blend` in `blend_in`. Add `normalize_on_import: true` only when `meshmind:scene_inspect` shows scale, rotation or pivot to fix: it moves the pivot to the base, which breaks a part that turns on a hinge.
 2. **Something moves** (a drawer, a door in its frame)? Follow "Moving parts" below instead of step 1.
 3. `meshmind:mesh_repair` with `triangulate: true`. It also welds what the import split at UV seams.
-4. Over the budget? `meshmind:mesh_retopo` with `target_tris`.
-5. Materials: Sculta brings flat colors. For real wood, metal, stone or fabric, `meshmind:material_from_textures` with a CC0 set or one made for the asset: read `references/textures.md`. For another flat color, `meshmind:material_assign_pbr` with the name the material already has.
-6. `meshmind:uv_unwrap_and_pack` with the texture size and the `gutter` from the profile. If the mesh came from a neural generator with a fragmented atlas, `uv_unwrap_and_pack` preserves the old layout in a source layer so the bake defragments it cleanly.
-7. Optional for image-to-3D assets: `meshmind:neural_pixel_match` projects the reference image onto front-facing visible UV texels before baking.
-8. `meshmind:bake_pbr_maps` (add `delight_albedo: true` when baking from a single-image neural mesh with baked lighting). It covers all materials and connects the maps. Relief that follows the shape comes from a denser mesh in `high_object`: `references/surface-detail.md`.
+4. Over the budget? `meshmind:mesh_retopo` with `target_tris`. A neural mesh always is.
+5. Materials: Sculta brings flat colors. For real wood, metal, stone or fabric, `meshmind:material_from_textures` with a CC0 set or one made with `meshmind:texture_create` (ArtCraft): read `references/textures.md`. For another flat color, `meshmind:material_assign_pbr` with the name the material already has.
+6. `meshmind:uv_unwrap_and_pack` with the texture size and the `gutter` from the profile. A mesh that already has textures keeps them: the old layout stays in a second layer until the bake moves the colors to the new one.
+7. **The mesh came from a picture?** `meshmind:neural_pixel_match` paints the picture over the side it shows, sharper than what the generator made. Pass a picture with a transparent background, the right `view`, and `license_id`. When the picture shows more than this object, pass all of them in `frame_objects`. Read the warnings: a different proportion means another view, and the result will be stretched. Compare before and after, and leave it out if it does not help.
+8. `meshmind:bake_pbr_maps` (with `delight_albedo: true` when the color came from a picture, because light and shadow are painted in it). It covers all materials and connects the maps. Relief that follows the shape comes from a denser mesh in `high_object`: `references/surface-detail.md`.
 9. `meshmind:render_preview_views` in `lit` and in `culling_magenta`. Open both contact sheets and check them with `references/render-review.md`.
 
 **Stop:** show the `lit` sheet to the user before exporting, unless they asked to go straight to the end.

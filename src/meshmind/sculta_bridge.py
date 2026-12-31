@@ -126,6 +126,7 @@ class ScultaBridge:
         )
         proc = subprocess.run(
             cmd,
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             encoding="utf-8",

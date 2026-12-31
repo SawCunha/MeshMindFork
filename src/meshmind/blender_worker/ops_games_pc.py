@@ -22,6 +22,8 @@ import numpy as np  # type: ignore[import-not-found]  # bundled with Blender
 from mathutils import Matrix, Vector  # type: ignore[import-not-found]
 from mathutils.bvhtree import BVHTree  # type: ignore[import-not-found]
 
+from subject_mask import bounds, subject_mask  # type: ignore[import-not-found]  # same folder
+
 
 LOD_SUFFIX_RE = re.compile(r"_LOD(\d+)$")
 COLLISION_PREFIXES = ("UCX_", "UBX_", "USP_", "UCP_")
@@ -60,6 +62,12 @@ def _set_sources(obj: Any, sources: list[dict[str, str]]) -> None:
 
 
 def _make_single_user(obj: Any) -> None:
+    for slot in obj.material_slots:
+        if slot.link == "OBJECT":
+            # Everything here reads the materials of the mesh.
+            material = slot.material
+            slot.link = "DATA"
+            slot.material = material
     if obj.data.users > 1:
         obj.data = obj.data.copy()
 
@@ -184,6 +192,7 @@ def _save_blend(blend_path: str | None) -> None:
     if blend_path:
         target = Path(blend_path)
         target.parent.mkdir(parents=True, exist_ok=True)
+        bpy.context.preferences.filepaths.save_version = 0  # no .blend1 beside it at every step
         bpy.ops.wm.save_as_mainfile(filepath=str(target))
 
 
@@ -409,11 +418,10 @@ def op_scene_import_mesh(params: dict[str, Any]) -> dict[str, Any]:
     if not meshes:
         raise ValueError(f"No mesh found in {src}")
     source = {"kind": str(params.get("source_kind", "external")), "file": src.name}
-    for extra_key in ("script_sha256", "backend", "license", "sha256"):
-        if params.get(extra_key):
-            source[extra_key] = str(params[extra_key])
+    if params.get("script_sha256"):
+        source["script_sha256"] = str(params["script_sha256"])
     for obj in meshes:
-        _set_sources(obj, [source])
+        _set_sources(obj, params.get("sources") or [source])
     names = [o.name for o in imported]
     warnings: list[str] = []
     if params.get("normalize_on_import", False):
@@ -991,6 +999,10 @@ def op_uv_unwrap_and_pack(params: dict[str, Any]) -> dict[str, Any]:
             layers.active.name = "UVMap"
         layers.active = layers["UVMap"]
         layers["UVMap"].active_render = True
+        # The unwrap follows the proportion of the active image: one of 4096 x 256 would crush every island.
+        materials = list(obj.data.materials)
+        for slot in range(len(materials)):
+            obj.data.materials[slot] = None
         _ensure_single_selection(obj)
         bpy.ops.object.mode_set(mode="EDIT")
         bpy.ops.mesh.select_all(action="SELECT")
@@ -998,6 +1010,8 @@ def op_uv_unwrap_and_pack(params: dict[str, Any]) -> dict[str, Any]:
         bpy.ops.uv.select_all(action="SELECT")
         bpy.ops.uv.pack_islands(margin_method="ADD", margin=island_margin)
         bpy.ops.object.mode_set(mode="OBJECT")
+        for slot, mat in enumerate(materials):
+            obj.data.materials[slot] = mat
         unwrapped.append(obj.name)
     _save_blend(params.get("blend_out"))
     return {
@@ -1285,20 +1299,19 @@ def _delight_base_color_image(bc_path: Path, ao_flat: Any, resolution: int, stre
 
     # 1) Lift ambient/cavity shadows that are already represented by the separate AO channel.
     ao_clamped = np.clip(ao_flat[:n_px], 0.35, 1.0)
-    lift = np.ones_like(luma)
-    lift[valid] = 1.0 / (ao_clamped[valid] ** (0.45 * strength))
+    lift = 1.0 / (ao_clamped ** (0.45 * strength))
     lifted_rgb = np.clip(rgb * lift[:, None], 0.0, 1.0)
 
-    # 2) Gently compress extreme highlight/shadow outliers toward median albedo luminance.
+    # 2) Pull in what is far brighter or darker than the rest. Only the part beyond the knee
+    # shrinks: moving the whole tone would make it darker than its neighbor and leave a band.
     luma2 = 0.2126 * lifted_rgb[:, 0] + 0.7152 * lifted_rgb[:, 1] + 0.0722 * lifted_rgb[:, 2]
-    median_luma = float(np.median(luma2[valid]))
-    p15, p85 = np.percentile(luma2[valid], [15, 85])
-    outlier = valid & ((luma2 < p15) | (luma2 > p85))
-    if np.any(outlier):
-        blend = 0.35 * strength
-        target_luma = (1.0 - blend) * luma2[outlier] + blend * median_luma
-        scale = target_luma / np.maximum(luma2[outlier], 1e-4)
-        lifted_rgb[outlier] = np.clip(lifted_rgb[outlier] * scale[:, None], 0.0, 1.0)
+    low, high = np.percentile(luma2[valid], [5, 95])
+    keep = 1.0 - 0.6 * strength
+    target = np.where(luma2 > high, high + (luma2 - high) * keep, np.where(luma2 < low, low + (luma2 - low) * keep, luma2))
+    # Limited, and fading out near black: a navy blue multiplied up to the tone of the rest is pure blue.
+    gain = np.clip(target / np.maximum(luma2, 1e-4), 0.6, 1.5)
+    gain = 1.0 + (gain - 1.0) * np.clip((luma2 - 0.02) / 0.1, 0.0, 1.0)
+    lifted_rgb = np.clip(lifted_rgb * gain[:, None], 0.0, 1.0)
 
     rgba[:, :3] = lifted_rgb
     out_img = bpy.data.images.new(
@@ -1334,270 +1347,290 @@ def _view_basis(view: str) -> tuple[Vector, Vector, Vector]:
     raise ValueError(f"Unsupported view '{view}'. Choose front, back, left, right, top, or iso.")
 
 
-def _dilate_uv_margin(rgb: Any, mask: Any, passes: int = 4) -> Any:
-    """Spread projected texel colors outward by `passes` pixels to prevent mipmap seam bleed."""
-    canvas = rgb.copy()
-    filled = mask.copy()
+def _spread(rgb: Any, filled: Any, allowed: Any, passes: int) -> None:
+    """Grow the colors into the allowed texels around them, in place."""
     for _ in range(passes):
-        empty = ~filled
-        if not np.any(empty):
-            break
-        acc = np.zeros_like(canvas)
-        cnt = np.zeros(filled.shape, dtype=np.float32)
-        for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-            shifted_m = np.roll(np.roll(filled, dy, axis=0), dx, axis=1)
-            shifted_c = np.roll(np.roll(canvas, dy, axis=0), dx, axis=1)
-            if dy == -1:
-                shifted_m[-1, :] = False
-            elif dy == 1:
-                shifted_m[0, :] = False
-            if dx == -1:
-                shifted_m[:, -1] = False
-            elif dx == 1:
-                shifted_m[:, 0] = False
-            acc += shifted_c * shifted_m[..., None]
-            cnt += shifted_m.astype(np.float32)
-        newly = empty & (cnt > 0)
-        if not np.any(newly):
-            break
-        canvas[newly] = acc[newly] / cnt[newly, None]
-        filled[newly] = True
-    return canvas
+        total, count = np.zeros_like(rgb), np.zeros(filled.shape, dtype=np.float32)
+        for axis, step in ((0, 1), (0, -1), (1, 1), (1, -1)):
+            near = np.roll(filled, step, axis)
+            near[(0 if step > 0 else -1,) if axis == 0 else (slice(None), 0 if step > 0 else -1)] = False
+            total += np.roll(rgb, step, axis) * near[..., None]
+            count += near
+        new = allowed & ~filled & (count > 0)
+        if not new.any():
+            return
+        rgb[new] = total[new] / count[new, None]
+        filled |= new
+
+
+def _bake_current_color(obj: Any, resolution: int) -> Any:
+    """What the object looks like now, in its UVMap, as the sRGB values of a PNG.
+
+    Copying the old image would not do: it may belong to another layout, or to one of many materials.
+    """
+    layers = obj.data.uv_layers
+    layers.active = layers["UVMap"]
+    materials = _object_materials(obj)
+    scene = bpy.context.scene
+    scene.render.engine = "CYCLES"
+    scene.cycles.device = "CPU"
+    scene.cycles.samples = 1
+    scene.render.bake.use_selected_to_active = False
+    scene.render.bake.margin = max(4, resolution // 128)
+    image = bpy.data.images.new(name="MeshMind_Current", width=resolution, height=resolution)
+    _set_color_space(image, "sRGB")
+    nodes = []
+    for mat in materials:
+        node = mat.node_tree.nodes.new("ShaderNodeTexImage")
+        node.image = image
+        for other in mat.node_tree.nodes:
+            other.select = False
+        node.select = True
+        mat.node_tree.nodes.active = node
+        nodes.append((mat.node_tree, node))
+    # Blender does not bake what is hidden.
+    hidden = obj.hide_render, obj.hide_viewport, obj.hide_get()
+    obj.hide_render = obj.hide_viewport = False
+    obj.hide_set(False)
+    _ensure_single_selection(obj)
+    with _EmitInput(materials, "Base Color"):
+        bpy.ops.object.bake(type="EMIT")
+    obj.hide_render, obj.hide_viewport = hidden[:2]
+    obj.hide_set(hidden[2])
+    for tree, node in nodes:
+        tree.nodes.remove(node)
+    buffer = np.empty(resolution * resolution * 4, dtype=np.float32)
+    image.pixels.foreach_get(buffer)
+    bpy.data.images.remove(image)
+    return buffer.reshape(resolution, resolution, 4)[..., :3].copy()
+
+
+def _world_triangles(obj: Any) -> tuple[Any, Any, Any]:
+    """(loops, corners, corner normals) of every triangle, in world space."""
+    mesh = obj.data
+    mesh.calc_loop_triangles()
+    count = len(mesh.loop_triangles)
+    loops, indices = np.empty(count * 3, dtype=np.int32), np.empty(count * 3, dtype=np.int32)
+    mesh.loop_triangles.foreach_get("loops", loops)
+    mesh.loop_triangles.foreach_get("vertices", indices)
+    verts = np.empty(len(mesh.vertices) * 3, dtype=np.float32)
+    mesh.vertices.foreach_get("co", verts)
+    matrix = np.array(obj.matrix_world, dtype=np.float32)
+    verts = verts.reshape(-1, 3) @ matrix[:3, :3].T + matrix[:3, 3]
+    # Of the corners, not of the vertices: on a box, the ones of the vertices point outwards in diagonal.
+    normals = np.empty(len(mesh.loops) * 3, dtype=np.float32)
+    mesh.corner_normals.foreach_get("vector", normals)
+    normals = normals.reshape(-1, 3) @ np.linalg.inv(matrix[:3, :3])
+    normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-8)
+    loops = loops.reshape(-1, 3)
+    return loops, verts[indices.reshape(-1, 3)], normals[loops]
+
+
+def _sample(rgba: Any, x: Any, y: Any) -> Any:
+    """Colors between pixels. Weighted by the alpha, so that the hidden color of the cutout stays out."""
+    height, width = rgba.shape[:2]
+    x, y = np.clip(x - 0.5, 0, width - 1), np.clip(y - 0.5, 0, height - 1)
+    left, low = np.floor(x).astype(int), np.floor(y).astype(int)
+    right, high = np.minimum(left + 1, width - 1), np.minimum(low + 1, height - 1)
+    fx, fy = (x - left)[:, None], (y - low)[:, None]
+    solid = np.concatenate([rgba[..., :3] * rgba[..., 3:], rgba[..., 3:]], axis=2)
+    mixed = (solid[low, left] * (1 - fx) + solid[low, right] * fx) * (1 - fy) + (
+        solid[high, left] * (1 - fx) + solid[high, right] * fx
+    ) * fy
+    mixed[:, :3] /= np.maximum(mixed[:, 3:], 1e-4)
+    return mixed
 
 
 def op_neural_pixel_match(params: dict[str, Any]) -> dict[str, Any]:
-    """Project pixels from a reference image onto front-facing visible UV texels (clean-room)."""
+    """Project a reference picture onto the texels that its camera sees, over the current color."""
     _load_or_reset_blend(params.get("blend_in"))
     obj = _get_object(params["object_name"])
-    mesh = obj.data
-    uv_layer = mesh.uv_layers.get("UVMap") or mesh.uv_layers.active
-    if uv_layer is None:
+    if "UVMap" not in obj.data.uv_layers:
         raise ValueError(f"'{obj.name}' has no UV map: run uv_unwrap_and_pack first.")
-
+    frame = [_get_object(n) for n in params.get("frame_objects") or [obj.name]]
     ref_path = Path(params["reference_image"]).resolve()
     if not ref_path.is_file():
         raise FileNotFoundError(f"Reference image not found: {ref_path}")
     out_path = Path(params["output_path"]).resolve()
     out_path.parent.mkdir(parents=True, exist_ok=True)
-
     res = max(64, int(params.get("resolution", 1024)))
-    blend_strength = max(0.0, min(1.0, float(params.get("blend_strength", 0.85))))
-    normal_cutoff = max(0.0, min(0.95, float(params.get("normal_cutoff", 0.2))))
+    strength = max(0.0, min(1.0, float(params.get("blend_strength", 0.85))))
+    cutoff = max(0.0, min(0.95, float(params.get("normal_cutoff", 0.2))))
     view_name = str(params.get("view", "front"))
-    right_vec, up_vec, view_dir = _view_basis(view_name)
+    basis = _view_basis(view_name)
+    _make_single_user(obj)
+    right, up, toward = (np.array(v, dtype=np.float32) for v in basis)
+    warnings: list[str] = []
+    if any(o.modifiers for o in frame):
+        warnings.append("Modifiers are not seen by the projection: apply them first.")
+    if any(o.name.startswith(f"{LOD_SUFFIX_RE.sub('', obj.name)}_LOD") and o != obj for o in _get_mesh_objects()):
+        warnings.append("The LODs keep the old texture: run this before mesh_generate_lods.")
 
-    # Load reference image (Blender stores image rows bottom-to-top in `pixels`).
-    ref_img = bpy.data.images.load(str(ref_path), check_existing=False)
+    # Blender stores the rows from the bottom up, the same way the UV counts.
+    picture = bpy.data.images.load(str(ref_path), check_existing=False)
     try:
-        _set_color_space(ref_img, "Non-Color")
-        ref_w, ref_h = int(ref_img.size[0]), int(ref_img.size[1])
-        ref_buf = np.empty(ref_w * ref_h * 4, dtype=np.float32)
-        ref_img.pixels.foreach_get(ref_buf)
-        ref_rgba = ref_buf.reshape(ref_h, ref_w, 4).copy()
+        _set_color_space(picture, "Non-Color")
+        width, height = int(picture.size[0]), int(picture.size[1])
+        if not width or not height:
+            raise ValueError(f"Not a picture that Blender can read: {ref_path}")
+        rgba = np.empty(width * height * 4, dtype=np.float32)
+        picture.pixels.foreach_get(rgba)
+        rgba = rgba.reshape(height, width, 4)
     finally:
-        bpy.data.images.remove(ref_img)
+        bpy.data.images.remove(picture)
 
-    # Detect foreground silhouette in reference image if alpha channel carries a cutout mask.
-    alpha = ref_rgba[..., 3]
-    fg = alpha > 0.05
-    if np.any(fg) and not np.all(fg):
-        ys, xs = np.where(fg)
-        rx_min, rx_max = float(xs.min()) / ref_w, float(xs.max() + 1) / ref_w
-        ry_min, ry_max = float(ys.min()) / ref_h, float(ys.max() + 1) / ref_h
+    corners = np.concatenate([_world_triangles(o)[1].reshape(-1, 3) for o in frame])
+    if not len(corners):
+        raise ValueError(f"'{obj.name}' has no triangles to project onto.")
+    across, along = corners @ right, corners @ up
+    span_x, span_y = max(float(np.ptp(across)), 1e-5), max(float(np.ptp(along)), 1e-5)
+    mask, how = subject_mask(rgba)
+    if mask is not None:
+        left, low, end_x, end_y = bounds(mask)
+        rgba[..., 3] = np.where(mask, np.maximum(rgba[..., 3], 0.0), 0.0)
+        ratio = ((end_x - left) / (end_y - low)) / (span_x / span_y)
+        if not 0.87 < ratio < 1.15:
+            warnings.append(
+                f"The proportion of the subject in the picture is {ratio:.2f} times the one of the object seen from "
+                f"'{view_name}', and the picture was stretched to fit. Check the view, or pass frame_objects."
+            )
     else:
         margin = max(0.0, min(0.3, float(params.get("margin_ratio", 0.05))))
-        rx_min, rx_max = margin, 1.0 - margin
-        ry_min, ry_max = margin, 1.0 - margin
-
-    # Initialize base color canvas from existing Base Color texture if present, else neutral gray.
-    canvas = np.full((res, res, 3), 0.65, dtype=np.float32)
-    existing_mat = next((m for m in obj.data.materials if m is not None), None)
-    existing_bsdf = _principled(existing_mat)
-    if existing_bsdf is not None:
-        bc_sock = existing_bsdf.inputs["Base Color"]
-        if bc_sock.is_linked and bc_sock.links[0].from_node.type == "TEX_IMAGE":
-            src_img = bc_sock.links[0].from_node.image
-            if src_img is not None and src_img.size[0] > 0 and src_img.size[1] > 0:
-                sw, sh = int(src_img.size[0]), int(src_img.size[1])
-                sbuf = np.empty(sw * sh * 4, dtype=np.float32)
-                src_img.pixels.foreach_get(sbuf)
-                srgb = sbuf.reshape(sh, sw, 4)[..., :3]
-                yi = (np.arange(res) * sh // res).clip(0, sh - 1)
-                xi = (np.arange(res) * sw // res).clip(0, sw - 1)
-                canvas = srgb[yi[:, None], xi[None, :]].copy()
-        else:
-            col = list(bc_sock.default_value)[:3]
-            canvas[:] = np.array(col, dtype=np.float32)
-
-    # Extract world-space triangles, UVs and BVHTree for self-occlusion raycasting.
-    bm = bmesh.new()
-    try:
-        bm.from_mesh(mesh)
-        bm.transform(obj.matrix_world)
-        bm.normal_update()
-        bvh = BVHTree.FromBMesh(bm)
-    finally:
-        bm.free()
-
-    mesh.calc_loop_triangles()
-    n_tris = len(mesh.loop_triangles)
-    if n_tris == 0:
-        raise ValueError(f"'{obj.name}' has no triangles to project onto.")
-
-    mw = np.array(obj.matrix_world, dtype=np.float32)
-    rot_norm = np.linalg.inv(mw[:3, :3]).T
-    verts = np.empty(len(mesh.vertices) * 3, dtype=np.float32)
-    mesh.vertices.foreach_get("co", verts)
-    verts_w = (verts.reshape(-1, 3) @ mw[:3, :3].T) + mw[:3, 3]
-
-    vnorms = np.empty(len(mesh.vertices) * 3, dtype=np.float32)
-    mesh.vertices.foreach_get("normal", vnorms)
-    vnorms_w = vnorms.reshape(-1, 3) @ rot_norm.T
-    nlen = np.linalg.norm(vnorms_w, axis=1, keepdims=True)
-    vnorms_w = vnorms_w / np.maximum(nlen, 1e-8)
-
-    uvs = np.empty(len(mesh.loops) * 2, dtype=np.float32)
-    uv_layer.uv.foreach_get("vector", uvs)
-    uvs = uvs.reshape(-1, 2)
-
-    tri_loops = np.empty(n_tris * 3, dtype=np.int32)
-    tri_verts = np.empty(n_tris * 3, dtype=np.int32)
-    mesh.loop_triangles.foreach_get("loops", tri_loops)
-    mesh.loop_triangles.foreach_get("vertices", tri_verts)
-    tri_loops = tri_loops.reshape(n_tris, 3)
-    tri_verts = tri_verts.reshape(n_tris, 3)
-
-    right_np = np.array([right_vec.x, right_vec.y, right_vec.z], dtype=np.float32)
-    up_np = np.array([up_vec.x, up_vec.y, up_vec.z], dtype=np.float32)
-    vdir_np = np.array([view_dir.x, view_dir.y, view_dir.z], dtype=np.float32)
-
-    proj_x = verts_w @ right_np
-    proj_y = verts_w @ up_np
-    px_min, px_max = float(proj_x.min()), float(proj_x.max())
-    py_min, py_max = float(proj_y.min()), float(proj_y.max())
-    span_x = max(px_max - px_min, 1e-5)
-    span_y = max(py_max - py_min, 1e-5)
-    diag = float(np.linalg.norm(verts_w.max(axis=0) - verts_w.min(axis=0)))
-    ray_eps = max(1e-4, diag * 0.002)
-
-    projected_mask = np.zeros((res, res), dtype=bool)
-    matched_texels = 0
-
-    for t_idx in range(n_tris):
-        vi = tri_verts[t_idx]
-        li = tri_loops[t_idx]
-        p0, p1, p2 = verts_w[vi[0]], verts_w[vi[1]], verts_w[vi[2]]
-        face_n = np.cross(p1 - p0, p2 - p0)
-        fn_len = float(np.linalg.norm(face_n))
-        if fn_len <= 1e-9:
-            continue
-        if float(np.dot(face_n / fn_len, vdir_np)) <= normal_cutoff * 0.5:
-            continue
-
-        t_uv = uvs[li] * res
-        u_min = max(0, int(math.floor(float(t_uv[:, 0].min()))))
-        u_max = min(res - 1, int(math.ceil(float(t_uv[:, 0].max()))))
-        v_min = max(0, int(math.floor(float(t_uv[:, 1].min()))))
-        v_max = min(res - 1, int(math.ceil(float(t_uv[:, 1].max()))))
-        if u_max < u_min or v_max < v_min:
-            continue
-
-        a, b, c = t_uv[0], t_uv[1], t_uv[2]
-        denom = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1])
-        if abs(float(denom)) < 1e-7:
-            continue
-
-        gx, gy = np.meshgrid(
-            np.arange(u_min, u_max + 1, dtype=np.float32) + 0.5,
-            np.arange(v_min, v_max + 1, dtype=np.float32) + 0.5,
+        scale = min(width / span_x, height / span_y) * (1 - 2 * margin)
+        left, low = (width - span_x * scale) / 2, (height - span_y * scale) / 2
+        end_x, end_y = width - left, height - low
+        warnings.append(
+            "The subject could not be told from the background, so the whole picture was used and the "
+            "background may show on the object. Pass a picture with a transparent background."
         )
-        w0 = ((b[1] - c[1]) * (gx - c[0]) + (c[0] - b[0]) * (gy - c[1])) / denom
-        w1 = ((c[1] - a[1]) * (gx - c[0]) + (a[0] - c[0]) * (gy - c[1])) / denom
-        w2 = 1.0 - w0 - w1
-        inside = (w0 >= -1e-4) & (w1 >= -1e-4) & (w2 >= -1e-4)
-        if not np.any(inside):
+
+    # Another object that uses the same material must not receive this texture.
+    for slot, mat in enumerate(obj.data.materials):
+        if mat is not None and mat.users > 1 and any(mat.name in o.data.materials for o in _get_mesh_objects() if o != obj):
+            obj.data.materials[slot] = mat.copy()
+    canvas = _bake_current_color(obj, res)
+
+    trees = []
+    for item in frame if obj in frame else [*frame, obj]:
+        bm = bmesh.new()
+        bm.from_mesh(item.data)
+        bm.transform(item.matrix_world)
+        trees.append(BVHTree.FromBMesh(bm))
+        bm.free()
+    ray = Vector(basis[2])
+    lift = max(1e-4, float(np.linalg.norm(np.ptp(corners, axis=0))) * 0.002)
+
+    uv = np.empty(len(obj.data.loops) * 2, dtype=np.float32)
+    obj.data.uv_layers["UVMap"].uv.foreach_get("vector", uv)
+    uv = uv.reshape(-1, 2) * res
+    islands = np.zeros((res, res), dtype=bool)
+    found: list[tuple[Any, Any, Any, Any]] = []
+    for loops, points, normals in zip(*_world_triangles(obj)):
+        a, b, c = uv[loops]
+        area = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1])
+        if abs(float(area)) < 1e-7:
             continue
+        x0, y0 = np.maximum(np.floor(uv[loops].min(axis=0)).astype(int), 0)
+        x1, y1 = np.minimum(np.ceil(uv[loops].max(axis=0)).astype(int), res)
+        if x1 <= x0 or y1 <= y0:
+            continue
+        gx, gy = np.meshgrid(np.arange(x0, x1) + 0.5, np.arange(y0, y1) + 0.5)
+        w0 = ((b[1] - c[1]) * (gx - c[0]) + (c[0] - b[0]) * (gy - c[1])) / area
+        w1 = ((c[1] - a[1]) * (gx - c[0]) + (a[0] - c[0]) * (gy - c[1])) / area
+        weights = np.stack([w0, w1, 1 - w0 - w1], axis=2)
+        inside = (weights >= -1e-4).all(axis=2)
+        rows, cols = np.where(inside)
+        islands[rows + y0, cols + x0] = True
+        if not len(rows) or float((normals @ toward).max()) <= cutoff:
+            continue
+        weights = weights[inside]
+        facing = weights @ normals
+        facing = (facing / np.maximum(np.linalg.norm(facing, axis=1, keepdims=True), 1e-8)) @ toward
+        seen = facing > cutoff
+        found.append((rows[seen] + y0, cols[seen] + x0, (weights @ points)[seen], facing[seen]))
 
-        iy, ix = np.where(inside)
-        bw0, bw1, bw2 = w0[iy, ix], w1[iy, ix], w2[iy, ix]
-        pts = bw0[:, None] * p0 + bw1[:, None] * p1 + bw2[:, None] * p2
-        n0, n1, n2 = vnorms_w[vi[0]], vnorms_w[vi[1]], vnorms_w[vi[2]]
-        nrms = bw0[:, None] * n0 + bw1[:, None] * n1 + bw2[:, None] * n2
-        nrms /= np.maximum(np.linalg.norm(nrms, axis=1, keepdims=True), 1e-8)
-        facing = nrms @ vdir_np
+    if not islands.any():
+        raise ValueError(f"The UVMap of '{obj.name}' is empty or outside 0-1: run uv_unwrap_and_pack first.")
+    projected = np.zeros((res, res), dtype=bool)
+    reachable = 0
+    if found:
+        rows, cols, places, facing = (np.concatenate(part) for part in zip(*found))
+        x = left + (places @ right - across.min()) / span_x * (end_x - left)
+        y = low + (places @ up - along.min()) / span_y * (end_y - low)
+        colors = _sample(rgba, x, y)
+        # Full strength soon after the cutoff: a slow ramp leaves a ghost of the old color on the front.
+        ramp = np.clip((facing - cutoff) / 0.25, 0, 1)
+        weight = strength * ramp * ramp * (3 - 2 * ramp) * colors[:, 3]
+        weight[(x < 0) | (x > width) | (y < 0) | (y > height)] = 0
+        for i in np.where(ramp > 0.05)[0]:
+            origin = Vector(places[i]) + ray * lift
+            if any(tree.ray_cast(origin, ray)[0] is not None for tree in trees):
+                weight[i] = 0
+            else:
+                reachable += 1
+        used = weight > 0.004
+        rows, cols, weight = rows[used], cols[used], weight[used, None]
+        canvas[rows, cols] = canvas[rows, cols] * (1 - weight) + colors[used, :3] * weight
+        projected[rows, cols] = True
+    matched = int(projected.sum())
+    if not matched:
+        warnings.append(f"Nothing was projected: no face of '{obj.name}' is visible from '{view_name}'.")
+    elif strength and matched < reachable * 0.6:
+        warnings.append(
+            f"Only {matched / reachable:.0%} of the visible side received the picture: its outline does not match the object."
+        )
+    # Only between the islands. Inside them, the next texel is another part of the object.
+    _spread(canvas, projected, ~islands, max(4, res // 128))
 
-        for k in range(len(ix)):
-            f_val = float(facing[k])
-            if f_val <= normal_cutoff:
-                continue
-            pt = pts[k]
-            origin = Vector((float(pt[0]), float(pt[1]), float(pt[2]))) + view_dir * ray_eps
-            hit_loc, _, _, _ = bvh.ray_cast(origin, view_dir)
-            if hit_loc is not None:
-                continue
+    pixels = np.ones((res, res, 4), dtype=np.float32)
+    pixels[..., :3] = np.clip(canvas, 0, 1)
+    image = bpy.data.images.new(name=out_path.stem, width=res, height=res, alpha=False, float_buffer=False)
+    _set_color_space(image, "sRGB")
+    image.pixels.foreach_set(pixels.reshape(-1))
+    image.filepath_raw = str(out_path)
+    image.file_format = "PNG"
+    image.save()
+    bpy.data.images.remove(image)
 
-            nx = (float(np.dot(pt, right_np)) - px_min) / span_x
-            ny = (float(np.dot(pt, up_np)) - py_min) / span_y
-            ru = rx_min + nx * (rx_max - rx_min)
-            rv = ry_min + ny * (ry_max - ry_min)
-            if not (0.0 <= ru <= 1.0 and 0.0 <= rv <= 1.0):
-                continue
+    result = bpy.data.images.load(str(out_path), check_existing=False)
+    _set_color_space(result, "sRGB")
+    result.pack()
+    for mat in _object_materials(obj):
+        bsdf = _principled(mat)
+        if bsdf is None:
+            warnings.append(f"Material '{mat.name}' has no Principled BSDF and was left as it was.")
+            continue
+        tree = mat.node_tree
+        layout, texture = tree.nodes.new("ShaderNodeUVMap"), tree.nodes.new("ShaderNodeTexImage")
+        layout.uv_map = "UVMap"
+        texture.image = result
+        tree.links.new(layout.outputs["UV"], texture.inputs["Vector"])
+        tree.links.new(texture.outputs["Color"], bsdf.inputs["Base Color"])
 
-            sx = min(ref_w - 1, max(0, int(ru * (ref_w - 1))))
-            sy = min(ref_h - 1, max(0, int(rv * (ref_h - 1))))
-            sample = ref_rgba[sy, sx]
-            s_alpha = float(sample[3])
-            if s_alpha <= 0.02:
-                continue
-
-            weight = blend_strength * ((f_val - normal_cutoff) / (1.0 - normal_cutoff)) * s_alpha
-            weight = max(0.0, min(1.0, weight))
-            py_uv = v_min + int(iy[k])
-            px_uv = u_min + int(ix[k])
-            canvas[py_uv, px_uv] = (1.0 - weight) * canvas[py_uv, px_uv] + weight * sample[:3]
-            projected_mask[py_uv, px_uv] = True
-            matched_texels += 1
-
-    canvas = _dilate_uv_margin(canvas, projected_mask, passes=4)
-
-    rgba_out = np.ones((res, res, 4), dtype=np.float32)
-    rgba_out[..., :3] = np.clip(canvas, 0.0, 1.0)
-    out_img = bpy.data.images.new(name=out_path.stem, width=res, height=res, alpha=False, float_buffer=False)
-    _set_color_space(out_img, "sRGB")
-    out_img.pixels.foreach_set(rgba_out.reshape(-1))
-    out_img.filepath_raw = str(out_path)
-    out_img.file_format = "PNG"
-    out_img.save()
-    bpy.data.images.remove(out_img)
-
-    # Link projected Base Color map into the object's Principled BSDF material.
-    mats = _object_materials(obj)
-    mat = mats[0]
-    bsdf = _principled(mat)
-    nt = mat.node_tree
-    if bsdf is None:
-        bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
-        out_node = nt.get_output_node("CYCLES") or nt.nodes.new("ShaderNodeOutputMaterial")
-        nt.links.new(bsdf.outputs["BSDF"], out_node.inputs["Surface"])
-    tex_node = nt.nodes.new("ShaderNodeTexImage")
-    tex_node.image = bpy.data.images.load(str(out_path), check_existing=False)
-    _set_color_space(tex_node.image, "sRGB")
-    tex_node.image.pack()
-    nt.links.new(tex_node.outputs["Color"], bsdf.inputs["Base Color"])
-
-    ref_license = str(params.get("license_id", "own-work"))
-    _set_sources(
-        obj,
-        [*_get_sources(obj), {"kind": "texture", "file": ref_path.name, "license": ref_license}],
-    )
+    digest = hashlib.sha256(ref_path.read_bytes()).hexdigest()
+    source = {
+        "kind": "texture",
+        "file": str(params.get("reference_name") or ref_path.name),
+        "license": str(params.get("license_id") or "unknown"),
+        "sha256": digest,
+    }
+    if params.get("source_url"):
+        source["url"] = str(params["source_url"])
+    if source["license"] == "unknown":
+        warnings.append("No license_id for the picture: the export will be recorded as not cleared for commercial use.")
+    # Saying the license in a second run corrects the first.
+    earlier = [s for s in _get_sources(obj) if s.get("sha256") != digest or s.get("license") != "unknown"]
+    _set_sources(obj, [*earlier, source])
     _save_blend(params.get("blend_out"))
     return {
         "object_name": obj.name,
         "output_path": str(out_path),
         "view": view_name,
         "resolution": res,
-        "matched_texels": matched_texels,
-        "coverage_ratio": round(float(matched_texels) / float(res * res), 5),
+        "subject": how,
+        "matched_texels": matched,
+        "coverage_ratio": round(matched / max(1, int(islands.sum())), 5),
+        "warnings": warnings,
     }
 
 
@@ -1715,7 +1748,9 @@ def op_render_preview_views(params: dict[str, Any]) -> dict[str, Any]:
     if not meshes:
         raise ValueError(f"The scene has no mesh to render at LOD{lod}.")
     target, radius = _scene_bounds(meshes)
-    distance = float(params.get("distance", radius * 2.7))
+    # The lens covers the longer side: on a wide picture, step back until the object fits in the height.
+    shape = max(int(res_x), int(res_y)) / max(1, min(int(res_x), int(res_y)))
+    distance = float(params.get("distance", radius * 2.7 * shape))
 
     # Neutral studio: three area lights that follow the camera, so every angle is lit the same.
     studio = []

@@ -23,5 +23,8 @@
   {"query": "escreve um script C# que abre a porta quando o jogador chega perto", "skill": null, "holdout": true},
   {"query": "faz um render fotorrealista de uma cozinha pro meu portfólio", "skill": null, "holdout": false},
   {"query": "qual estilo de arte combina com um jogo de fazenda?", "skill": null, "holdout": false},
-  {"query": "desenha um sprite 2D de um baú em pixel art", "skill": null, "holdout": true}
+  {"query": "desenha um sprite 2D de um baú em pixel art", "skill": null, "holdout": true},
+  {"query": "transforma essa foto de uma gárgula em modelo 3D pro meu jogo", "skill": "meshmind-asset", "holdout": false},
+  {"query": "essa imagem tem 6 props em grade, separa e gera só a malha bruta de cada um pra eu olhar", "skill": "meshmind-shape", "holdout": false},
+  {"query": "gera uma imagem de um castelo pra capa do meu jogo", "skill": null, "holdout": false}
 ]

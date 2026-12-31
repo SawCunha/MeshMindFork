@@ -1,4 +1,4 @@
-"""Tiny builder: Python expressions -> MaterialCraft function graph (JSON for graph.node.param)."""
+"""Python expressions -> function graph of MaterialCraft (JSON for graph.node.param)."""
 F1, F2, F3, F4, INT = 256, 512, 1024, 2048, 16
 
 class G:
@@ -35,7 +35,6 @@ class G:
     def max(s, a, b): return s.f1("max", a, b)
     def lerp(s, a, b, t): return s.f1("lerp", a, b, t)
     def frac(s, a): return a - s.floor(a)
-    def wrap(s, a, m): return a - s.floor((a + 0.001) / m) * m  # integer lattice wrap
     def clamp(s, a, lo=0.0, hi=1.0): return s.min(s.max(a, lo), hi)
     def smooth(s, e0, e1, x):
         t = s.clamp((s.c(x) - e0) / (s.c(e1) - e0))
@@ -46,14 +45,6 @@ class G:
         v3 = s.node("vector3", F3, [s.vec2(r, g), s.c(b)])
         return s.node("vector4", F4, [v3, s.c(a)])
 
-    def sample(s, image, x, y):
-        """color sample of input image -> [r, g, b, a]"""
-        v = s.node("samplecol", F4, [s.vec2(x, y)], {"t": "int4", "v": [image, 0, 0, 0]})
-        return [s.node("swizzle1", F1, [v], {"t": "int", "v": i}) for i in range(4)]
-
-    def gray(s, image, x, y):
-        return s.node("samplelum", F1, [s.vec2(x, y)], {"t": "int4", "v": [image, 0, 0, 0]})
-
     # periodic noise ----------------------------------------------------------
     def hash(s, x, y, seed):
         ax = s.frac((x + seed * 17.0) * 0.1031)
@@ -62,26 +53,6 @@ class G:
         d = ax * (ay + 33.33) + ay * (az + 33.33) + az * (ax + 33.33)
         ax, ay, az = ax + d, ay + d, az + d
         return s.frac((ax + ay) * az)
-
-    def vnoise(s, x, y, fx, fy, seed):
-        """value noise, x,y in 0..1 texture space, fx,fy integer periods -> tileable"""
-        px, py = x * float(fx), y * float(fy)
-        ix, iy = s.floor(px), s.floor(py)
-        tx, ty = px - ix, py - iy
-        tx, ty = tx * tx * (3.0 - 2.0 * tx), ty * ty * (3.0 - 2.0 * ty)
-        x0, x1 = s.wrap(ix, float(fx)), s.wrap(ix + 1.0, float(fx))
-        y0, y1 = s.wrap(iy, float(fy)), s.wrap(iy + 1.0, float(fy))
-        a = s.lerp(s.hash(x0, y0, seed), s.hash(x1, y0, seed), tx)
-        b = s.lerp(s.hash(x0, y1, seed), s.hash(x1, y1, seed), tx)
-        return s.lerp(a, b, ty)
-
-    def fbm(s, x, y, fx, fy, seed, octaves, gain=0.5):
-        total, amp, norm = s.c(0.0), 1.0, 0.0
-        for o in range(octaves):
-            total = total + s.vnoise(x, y, fx << o, fy << o, seed + o * 7) * amp
-            norm += amp
-            amp *= gain
-        return total / norm
 
     def graph(s, out):
         return {"nodes": s.nodes, "output": out.id}

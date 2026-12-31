@@ -245,24 +245,33 @@ class TestSubprocessAndHelpers(unittest.TestCase):
             prov_rest = json.loads(Path(out_rest["provenance_path"]).read_text())
             self.assertFalse(prov_rest["commercial_safe"])
 
+    @unittest.skipUnless(importlib.util.find_spec("PIL"), "Pillow not installed")
     def test_subprocess_adapter_runs_and_hashes_output(self) -> None:
+        from PIL import Image
+
         script = "import pathlib, sys; pathlib.Path(sys.argv[1]).write_bytes(b'glTF-bytes')"
         template = json.dumps([sys.executable, "-c", script, "{output}"])
-        with mock.patch.dict(os.environ, {"MESHMIND_PIXAL3D_CMD": template}):
+        with mock.patch.dict(os.environ, {"MESHMIND_TRIPOSR_CMD": template}):
             registry = create_default_registry()
             with tempfile.TemporaryDirectory() as tmp:
                 img = Path(tmp) / "ref.png"
                 out = Path(tmp) / "gen.glb"
-                img.write_bytes(b"png")
+                # Cut out: TripoSR would remove a background with a non-commercial model.
+                cutout = Image.new("RGBA", (32, 32), (0, 0, 0, 0))
+                cutout.paste((200, 60, 30, 255), (8, 8, 24, 24))
+                cutout.save(img)
                 res = registry.generate(
-                    NeuralRequest(backend_id="pixal3d", output_path=out, image_path=img, seed=9)
+                    NeuralRequest(backend_id="triposr", output_path=out, image_path=img, seed=9)
                 )
                 self.assertTrue(res.ok, res.error)
                 self.assertTrue(res.commercial_safe)
                 self.assertEqual(res.metadata["output_bytes"], len(b"glTF-bytes"))
                 self.assertEqual(len(res.metadata["output_sha256"]), 64)
 
+    @unittest.skipUnless(importlib.util.find_spec("PIL"), "Pillow not installed")
     def test_subprocess_adapter_reports_error_on_failure(self) -> None:
+        from PIL import Image
+
         registry = create_default_registry()
         adapter = SubprocessNeuralAdapter(
             registry.get_spec("triposr"),
@@ -271,7 +280,9 @@ class TestSubprocessAndHelpers(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             img = Path(tmp) / "ref.png"
             out = Path(tmp) / "gen.glb"
-            img.write_bytes(b"png")
+            cutout = Image.new("RGBA", (8, 8), (0, 0, 0, 0))
+            cutout.paste((255, 0, 0, 255), (2, 2, 6, 6))
+            cutout.save(img)
             res = adapter.generate(NeuralRequest(backend_id="triposr", output_path=out, image_path=img))
             self.assertFalse(res.ok)
             self.assertIn("boom", res.error or "")
@@ -283,7 +294,11 @@ class TestSubprocessAndHelpers(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             sheet = Path(tmp) / "sheet.png"
             out_dir = Path(tmp) / "cells"
-            Image.new("RGB", (64, 64), (128, 64, 32)).save(sheet)
+            grid = Image.new("RGB", (64, 64), (128, 64, 32))
+            for x in (8, 40):
+                for y in (8, 40):
+                    grid.paste((20, 160, 220), (x, y, x + 16, y + 16))
+            grid.save(sheet)
             manifest = slice_prop_sheet(sheet, out_dir, rows=2, cols=2, prefix="SM_Crate")
             self.assertEqual(len(manifest["cells"]), 4)
             self.assertTrue(Path(manifest["manifest_path"]).is_file())
