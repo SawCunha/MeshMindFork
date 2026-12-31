@@ -1,0 +1,74 @@
+---
+name: meshmind-asset
+description: Leads the making of a game-ready 3D prop from a short request to the delivered file with the MeshMind MCP server, filling in a model sheet with the user (use, look, textures, separate parts), running the shape and finishing stages in order, stopping for the approval of the user and handing over the result. Use when the user asks to model, generate or create a new 3D object for a game, such as furniture, a door, a crate, a weapon or a modular piece, or wants a set of assets, or asks to continue an asset that is halfway, even if MeshMind is not mentioned. Not for a mesh that already exists and needs repair, UV, textures, LODs or export (meshmind-finish), a quick look at a shape alone (meshmind-shape), import problems in Unity (meshmind-unity), rigs (meshmind-rig-check), 3D printing, renders or films.
+---
+
+# From the request to a game-ready asset
+
+Goal: one asset that looks like what the user asked for and that an engine can use as it is. Answer in the language of the user.
+
+This skill leads: it talks to the user, keeps the model sheet and hands out the work. **Building and checking are done by subagents**, each with a clean context, so that scripts, logs and renders of one stage do not crowd the next, and whoever judges has not made the piece.
+
+| Subagent | Does | Loads |
+| :-- | :-- | :-- |
+| `asset-shaper` | The shape and its changes | `meshmind-shape` |
+| `asset-finisher` | UV, textures, LODs, export, gate | `meshmind-finish` |
+| `asset-reviewer` | Looks at the pictures and compares with the sheet | nothing |
+
+No subagents here? Load the skill of each stage when it starts, do the work yourself, and say in the delivery that nobody else reviewed it.
+
+UV and bake are slow and have to be redone when the shape changes. So the shape is approved first, on a preview that takes seconds.
+
+| Stage | Who | Ends when |
+| :-- | :-- | :-- |
+| 1. Model sheet | this one | **The user answered what was missing** |
+| 2. Shape | `asset-shaper`, then `asset-reviewer` | **The user approved the shape** |
+| 3. Finish | `asset-finisher`, then `asset-reviewer` | **The user approved the material** and the Quality Gate passed |
+| 4. Unity, when it is the engine | `meshmind-unity` | The import list is checked or handed over |
+| 5. Deliver | this one | The user has the files and the list of what was not checked |
+
+Halfway through? Read "Where it is" in the model sheet and go on from there. Without a sheet, look at the files: an approved `.sculta` or `.blend` starts at stage 3, a file that passed the gate at stage 4. Write the sheet from what exists.
+
+## 1. Model sheet
+
+Call `meshmind:blender_status` and `meshmind:sculta_status`.
+
+- **No `meshmind` tools?** Say that the MCP server is not connected and point to the installer or to "Ligar o servidor MCP" in `docs/installation.md` of the MeshMind repository. Do not replace it with a script of your own: the result would have no gate and no provenance.
+- **No Blender?** The shape stage still works with Sculta alone. Say that finishing needs Blender 5.2 LTS.
+
+Read `references/model-sheet.md` and write the sheet. **Where it will be used, how it should look, the texture of each material and which parts are separate are always asked when the request does not say**, in one message, each with a suggested answer. Then stop and wait: modeling starts after the answer. With everything answered, show the complete sheet and go on without waiting again.
+
+The format is settled here, because stage 3 already exports: for Unity, the table at the top of `meshmind-unity` decides.
+
+## 2 and 3. Working with the subagents
+
+**The sheet is the memory they share.** They do not see this conversation, nor each other. Each call carries: the path of the model sheet, the files to start from, the output folder, and what to do in this round. What the user said about the asset goes into the sheet before the call, not only into the call.
+
+**You are the only one who writes in the sheet.** After each answer, update "Where it is" and add one line to "History": who, what came out, what was decided. Do it before showing anything to the user, so that the work can be picked up by somebody else at any point.
+
+**Read the `STATUS` of the answer:**
+
+- `done`: send the pictures to `asset-reviewer`, with the sheet and without your opinion. Goes back? Return its list to the subagent that built, word by word. After 2 rounds of this without approval, show the user what is left.
+- `question`: ask the user, write the answer in the sheet, and continue the same subagent.
+- `blocked`: solve it, or tell the user what is missing.
+
+**Continue the same subagent** when the tool allows sending it a message: it still remembers the script and what was tried. Otherwise call a new one with the sheet and the current files.
+
+One asset has one builder at a time, because two would write in the same `.blend`. Different assets can run in parallel, each with its own sheet and folder.
+
+### The two stops
+
+The approvals belong to this conversation: a subagent cannot ask the user in the middle of its work.
+
+- **Shape:** picture, measures and assumptions shown; wait for the answer.
+- **Material:** `lit` contact sheet shown before exporting; wait for the answer.
+
+When the user said to go straight to the end, or nobody is there to answer, do not stop at these two: do one shape round by yourself and say so in the delivery. The questions of the model sheet are still asked.
+
+`asset-finisher` returns before exporting, for the approval of the material, unless you tell it that the user wants no stops. For several assets, approve all the shapes first.
+
+## 5. Deliver
+
+The last review was of the exported file? If not, ask `asset-reviewer` once more, with the final pictures and the sheet.
+
+Then give the user: the contact sheet, the files, the updated model sheet, and a short table with dimensions, triangles per LOD, materials, texture size and the gate result. Name what was **not** checked (`metrics.checks_not_run`) and that nobody has opened it in the engine yet. A `.glb` opens in Blender with File > Import, not with File > Open.

@@ -19,6 +19,7 @@ COMMERCIAL_SAFE_LICENSES = {
     "cc0-1.0",
     "isc",
     "procedural-blender",
+    "own-work",
 }
 
 
@@ -46,6 +47,7 @@ class ProvenanceRecord:
     upstream_generator: str | None = None
     upstream_version: str | None = None
     upstream_script_sha256: str | None = None
+    sources: list[dict[str, str]] = field(default_factory=list)
     created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     notes: list[str] = field(default_factory=list)
 
@@ -68,6 +70,7 @@ def build_provenance(
     backend_version: str = "blender-5.2-lts",
     license_id: str = "procedural-blender",
     commercial_safe: bool | None = None,
+    sources: list[dict[str, str]] | None = None,
     seed: int | None = None,
     parameters: dict[str, Any] | None = None,
     upstream_generator: str | None = None,
@@ -80,7 +83,12 @@ def build_provenance(
         raise FileNotFoundError(f"Asset file not found for provenance hashing: {path}")
     safe = is_commercial_safe(license_id, commercial_safe)
     default_notes = list(notes or [])
-    if backend == "procedural_blender" and not default_notes:
+    if not safe:
+        default_notes.append(
+            f"License '{license_id}' is not known to allow commercial use. "
+            "Export again with license_id once the license of every source is confirmed."
+        )
+    elif backend == "procedural_blender" and not sources and not default_notes:
         default_notes.append(
             "Generated procedurally via isolated Blender subprocess; "
             "output 3D asset is free for commercial use."
@@ -99,6 +107,7 @@ def build_provenance(
         upstream_generator=upstream_generator,
         upstream_version=upstream_version,
         upstream_script_sha256=upstream_script_sha256,
+        sources=list(sources or []),
         notes=default_notes,
     )
 

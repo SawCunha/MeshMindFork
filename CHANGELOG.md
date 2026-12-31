@@ -1,5 +1,57 @@
 # Changelog
 
+## 0.3.0
+
+Correções da Fase 1, encontradas rodando o pipeline em Blender 5.2.6 de verdade.
+
+**Pipeline**
+
+- **O Quality Gate não aprova mais o que não viu:** `.blend` inexistente é erro, cena vazia reprova (`MESH_MISSING`) e `metrics.checks_not_run` lista o que não foi conferido. O gate também compara o GLB com o `.blend`. Novos códigos: `GLTF_SCENE_MISMATCH`, `GLTF_TEXTURES_MISSING`, `UV_OUT_OF_BOUNDS`, `UV_COLLAPSED`, `TEXEL_DENSITY_LOW`, `TEXTURE_MISSING` e `TEXTURE_RESOLUTION`.
+- **Normalizar não desmonta mais o conjunto:** `scope` escolhe entre `asset` (padrão), `parts` (cada peça com seu pivô) e `each` (o comportamento por peça). Malhas compartilhadas, comuns em GLB, funcionam.
+- **Bake com metal e com todos os materiais:** cor base e metálico saem certos, e as texturas são ligadas ao material. Antes o GLB saía sem imagem.
+- **Sculta com todas as peças** (`--scene`) e ferramenta nova `sculta_preview`, para aprovar a forma em segundos.
+- **Ferramenta nova `mesh_join`** e `dimensions` em `mesh_create_primitive`.
+- **LODs** com `_LOD0`, contados um por vez no orçamento, com o mesmo UV e material. O GLB leva só o LOD0.
+- **Modificadores:** BOOLEAN aceita o outro objeto pelo nome; opção desconhecida é erro.
+- **`gltf-validator` do npm roda de fato.** Peças com UV não são mais acusadas de soltas.
+- **Peças que se movem:** `isolate` no bake e `object_names` para exportar, validar e ver uma peça só.
+- **Malha que já tem textura** pode ganhar UV novo: a cor antiga é transferida no bake.
+- **Shape keys** preservadas também no FBX, que não leva mais câmera nem luz.
+- **Proveniência:** malha externa só é `commercial_safe` com `license_id`; versões do MeshMind e do Blender corretas.
+- **Ferramenta nova `material_from_textures`:** aplica texturas de madeira, metal ou pedra no tamanho real, com o veio no sentido da peça, e o bake leva tudo para o atlas. A licença da textura vai para a proveniência.
+- **Distância entre malhas** medida até a superfície. Antes, um arquivo comparado com ele mesmo podia reprovar (`GEO_HAUSDORFF_EXCEEDED`).
+- **Prévias** com três luzes e uma folha com todas as vistas.
+
+**Skills, subagentes, hooks e rules**
+
+- Skills reescritas no padrão da Anthropic, em inglês, com resposta no idioma do usuário: dizem quando usar e quando não usar, e o detalhe fica em `references/`.
+- **Uma skill por etapa, com um orquestrador e nomes novos.** Atualizar tira os nomes antigos e guarda o que você editou neles.
+
+  | Antes | Agora |
+  | :-- | :-- |
+  | `blender-pipeline-games-pc` | `meshmind-asset` (conduz do pedido à entrega), `meshmind-shape` (forma) e `meshmind-finish` (malha pronta até o arquivo final) |
+  | `unity-asset-export` | `meshmind-unity` |
+  | `rigging-qa-blender` | `meshmind-rig-check` |
+
+- **Guia [docs/skills.md](docs/skills.md)** de construção e validação de skills, com pedidos de teste de disparo em `tests/skill-evals/`.
+- **Ficha do modelo:** antes de modelar, a skill pergunta onde o modelo vai ser usado, como deve ser, a textura de cada material e que peças são separadas. A ficha mostra em que etapa a construção está, guarda o histórico e permite retomar em outra conversa.
+- **Texturas:** guia de sites grátis com a regra de cada um, script `fetch_texture.py` que baixa só CC0 do Poly Haven e do ambientCG, e exemplo de madeira e ferro procedurais com o MaterialCraft, do ArtCraft, em `examples/materialcraft/`. Nenhum usa IA.
+- **Rodadas de aprovação:** a forma é mostrada ao usuário antes de UV e bake, e o material antes de exportar.
+- **Construção e revisão por subagentes:** `asset-shaper` faz a forma, `asset-finisher` o acabamento e `asset-reviewer` confere sem ter feito. Eles respondem à `meshmind-asset` em um formato fixo, e só ela fala com o usuário.
+- Hooks do Claude Code: perguntam antes de script solto no Blender e cobram o Quality Gate do que foi exportado.
+- Só uma rule vai para o projeto do usuário, e só carrega com arquivo 3D. As de desenvolvimento ficam neste repositório.
+- Unity: BlendShape de 0 a 100 é do FBX (0 a 1 no glTFast), LOD Group automático é do FBX, e a Mask Map vai em dois campos no URP. Script `orm_to_mask.py` faz a conversão.
+
+**Instalador**
+
+- Skill sua com o mesmo nome não é trocada; o que você editou é guardado também no `--remover`.
+- Trocar de agente ou atualizar não deixa arquivo órfão. O `install.json` não consegue apontar para fora do projeto.
+- Liga o servidor MCP por `uvx`, sem clone nem `.venv`. Não instala mais pacote global do npm sem pedir.
+- `--conferir` confere os arquivos e sai com 1 se faltar algo. O download é conferido com `SHA256SUMS`.
+- `install.ps1` sem BOM e sem parar em avisos do `uv`.
+
+**Mudanças de comportamento:** `asset_validate` exige `blend_in` ou `scene_data`; `asset_normalize_transforms` trata a cena como um conjunto; `uv_unwrap_and_pack` recusa cena que já tem LODs; o bake troca os materiais da peça pelo assado (`link_textures: false` mantém os antigos); `cage_extrusion` passou de 5 cm fixos para 0,5% do tamanho da peça.
+
 ## 0.2.0
 
 - **Skill `blender-pipeline-games-pc` revisada após teste real (`TestMesh`):**

@@ -1,11 +1,15 @@
 {
   "mcpServers": {
     "meshmind": {
-      "command": "/home/mateusfragag/Documents/prjects-meteus/MeshMind/.venv/bin/meshmind",
-      "args": ["serve"],
-      "env": {
-        "PYTHONUTF8": "1"
-      }
+      "command": "uvx",
+      "args": [
+        "--python",
+        ">=3.11",
+        "--from",
+        "meshmind[qa] @ git+https://github.com/mateus-fraga/MeshMind@v0.3.0",
+        "meshmind",
+        "serve"
+      ]
     }
   }
 }

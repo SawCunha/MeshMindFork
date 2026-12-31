@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "meshmind"
-version = "0.2.0"
+version = "0.3.0"
 description = "Automated 3D asset generation and games_pc quality pipeline with MCP and isolated Blender 5.2 LTS worker."
 readme = "README.md"
 license = { text = "Apache-2.0" }
@@ -44,6 +44,9 @@ meshmind = "meshmind.__main__:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/meshmind"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"profiles" = "meshmind/profiles"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

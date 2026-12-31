@@ -7,12 +7,15 @@ import re
 from pathlib import Path
 from typing import Any
 
-from meshmind.geometry_qa import evaluate_advanced_geometry_issues
+from meshmind.geometry_qa import COLLISION_PREFIXES, evaluate_advanced_geometry_issues
 from meshmind.gltf_check import GltfFormatError, inspect_glb
 from meshmind.profiles import Profile, load_profile
 from meshmind.schemas import QualityReport, ValidationIssue
 
 BLENDER_NUMERIC_SUFFIX_RE = re.compile(r"\.\d{3}$")
+LOD_SUFFIX_RE = re.compile(r"_LOD(\d+)$")
+HIGH_POLY_RE = re.compile(r"_(high|hp)$", re.IGNORECASE)
+UV_TOLERANCE = 0.001
 
 
 def validate_name(name: str, profile: Profile, *, kind: str = "static_mesh") -> list[ValidationIssue]:
@@ -73,6 +76,105 @@ def validate_name(name: str, profile: Profile, *, kind: str = "static_mesh") -> 
     return issues
 
 
+def _validate_uv_bounds(obj: dict[str, Any], profile: Profile) -> list[ValidationIssue]:
+    low, high = obj.get("uv_min"), obj.get("uv_max")
+    if low is None or high is None:
+        return []
+    if obj.get("uv_area", 1.0) <= 1e-9:
+        return [
+            ValidationIssue(
+                code="UV_COLLAPSED",
+                layer="uv",
+                severity="error",
+                object_name=str(obj.get("name")),
+                message=f"The UVs of '{obj.get('name')}' have no area: run uv_unwrap_and_pack.",
+            )
+        ]
+    lower = float(profile.uv.get("bounds_min", 0.0)) - UV_TOLERANCE
+    upper = float(profile.uv.get("bounds_max", 1.0)) + UV_TOLERANCE
+    if min(low) >= lower and max(high) <= upper:
+        return []
+    return [
+        ValidationIssue(
+            code="UV_OUT_OF_BOUNDS",
+            layer="uv",
+            severity="error",
+            object_name=str(obj.get("name")),
+            message=f"Object '{obj.get('name')}' has UVs outside 0-1 (min {low}, max {high}).",
+        )
+    ]
+
+
+def _compare_with_file(meshes: list[dict[str, Any]], in_file: dict[str, int]) -> list[ValidationIssue]:
+    """The scene and the file must hold the same asset, or the checks above are about another one."""
+    in_file = {k: v for k, v in in_file.items() if not k.startswith(COLLISION_PREFIXES)}
+    if not meshes or not in_file:
+        return []
+    scene = {str(o.get("name")): int(o.get("triangles", 0)) for o in meshes}
+    expected = {k: v for k, v in scene.items() if k in in_file or not LOD_SUFFIX_RE.search(k) or k.endswith("_LOD0")}
+    if expected == in_file:
+        return []
+    differ = sorted(k for k in {*expected, *in_file} if expected.get(k) != in_file.get(k))
+    detail = ", ".join(f"{k}: {expected.get(k, 'absent')} in the scene, {in_file.get(k, 'absent')} in the file" for k in differ[:4])
+    return [
+        ValidationIssue(
+            code="GLTF_SCENE_MISMATCH",
+            layer="format",
+            severity="error",
+            message=(
+                f"The GLB does not match the .blend in triangles ({detail}). Export again; if it "
+                "stays, apply the modifiers, or pass object_names to validate part of the scene."
+            ),
+        )
+    ]
+
+
+def _validate_textures(obj: dict[str, Any], allowed: tuple[int, ...]) -> list[ValidationIssue]:
+    images_by_material = obj.get("material_images")
+    if images_by_material is None:
+        return []
+    name = str(obj.get("name"))
+    issues = []
+    flat = sorted(m for m, images in images_by_material.items() if not images)
+    if flat or not images_by_material:
+        issues.append(
+            ValidationIssue(
+                code="TEXTURE_MISSING",
+                layer="pbr",
+                severity="warning",
+                object_name=name,
+                message=(
+                    f"Object '{name}' has no texture on: {', '.join(flat) or 'any material'}. "
+                    "Fine for a flat-color style; otherwise run bake_pbr_maps."
+                ),
+            )
+        )
+    sizes = {max(i["size"]) for images in images_by_material.values() for i in images}
+    wrong = sorted(s for s in sizes if s not in allowed)
+    if wrong:
+        issues.append(
+            ValidationIssue(
+                code="TEXTURE_RESOLUTION",
+                layer="pbr",
+                severity="warning",
+                object_name=name,
+                message=f"Object '{name}' uses {wrong} px textures; this category expects {list(allowed)}.",
+            )
+        )
+    return issues
+
+
+def _texel_density(meshes: list[dict[str, Any]]) -> dict[str, float] | None:
+    result = {}
+    for obj in meshes:
+        sizes = [max(i["size"]) for v in (obj.get("material_images") or {}).values() for i in v]
+        if sizes and obj.get("uv_area") and not LOD_SUFFIX_RE.search(str(obj["name"]).replace("_LOD0", "")):
+            result[str(obj["name"])] = round(
+                estimate_texel_density_px_per_cm(obj["uv_area"], obj["world_area_m2"], max(sizes)), 2
+            )
+    return result or None
+
+
 def validate_scene_report(
     scene_data: dict[str, Any],
     *,
@@ -93,8 +195,26 @@ def validate_scene_report(
     issues: list[ValidationIssue] = []
 
     meshes = [o for o in scene_data.get("objects", []) if o.get("type") == "MESH"]
-    total_tris = 0
+    colliders = [o for o in meshes if str(o.get("name", "")).startswith(COLLISION_PREFIXES)]
+    # High-poly bake sources stay in the .blend and are never exported.
+    meshes = [
+        o
+        for o in meshes
+        if o not in colliders and not HIGH_POLY_RE.search(str(o.get("name", "")))
+    ]
+    lod_tris: dict[int, int] = {}
     unique_materials: set[str] = set()
+    checks_not_run: list[str] = ["uv_overlap"]
+
+    if not meshes:
+        issues.append(
+            ValidationIssue(
+                code="MESH_MISSING",
+                layer="geometry",
+                severity="error",
+                message="The scene has no mesh to validate.",
+            )
+        )
 
     scale_tol = float(geo_rules.get("scale_tolerance", 0.001))
     rot_tol = float(geo_rules.get("rotation_tolerance_rad", 0.001))
@@ -102,13 +222,19 @@ def validate_scene_report(
 
     for obj in meshes:
         name = str(obj.get("name", "Unnamed"))
-        issues.extend(validate_name(name, active_profile, kind="static_mesh"))
+        kind = "skeletal_mesh" if name.startswith("SK_") else "static_mesh"
+        issues.extend(validate_name(name, active_profile, kind=kind))
 
-        tris = int(obj.get("triangles", 0))
-        total_tris += tris
+        lod_match = LOD_SUFFIX_RE.search(name)
+        lod = int(lod_match.group(1)) if lod_match else 0
+        lod_tris[lod] = lod_tris.get(lod, 0) + int(obj.get("triangles", 0))
         for mat_name in obj.get("materials", []):
-            unique_materials.add(str(mat_name))
-            issues.extend(validate_name(str(mat_name), active_profile, kind="material"))
+            if str(mat_name) not in unique_materials:
+                unique_materials.add(str(mat_name))
+                issues.extend(validate_name(str(mat_name), active_profile, kind="material"))
+        if lod == 0:
+            issues.extend(_validate_uv_bounds(obj, active_profile))
+            issues.extend(_validate_textures(obj, budget.texture_resolutions))
 
         if not geo_rules.get("allow_ngons", False) and int(obj.get("ngons", 0)) > 0:
             issues.append(
@@ -125,7 +251,8 @@ def validate_scene_report(
                 ValidationIssue(
                     code="GEO_NON_MANIFOLD",
                     layer="geometry",
-                    severity="error",
+                    # Decimation opens thin parts; a far level only needs to look right.
+                    severity="error" if lod == 0 else "warning",
                     object_name=name,
                     message=f"Object '{name}' has {obj['non_manifold_edges']} non-manifold edge(s).",
                 )
@@ -202,6 +329,8 @@ def validate_scene_report(
                     )
                 )
 
+    # Only one level is drawn at a time, so the budget applies to LOD0, not to the sum.
+    total_tris = lod_tris.get(0, 0)
     if total_tris > budget.tris_max:
         issues.append(
             ValidationIssue(
@@ -243,6 +372,8 @@ def validate_scene_report(
     metrics: dict[str, Any] = {
         "mesh_count": len(meshes),
         "total_triangles": total_tris,
+        "triangles_per_lod": {f"LOD{k}": v for k, v in sorted(lod_tris.items())},
+        "collision_mesh_count": len(colliders),
         "material_count": len(unique_materials),
         "budget_tris_min": budget.tris_min,
         "budget_tris_max": budget.tris_max,
@@ -253,6 +384,19 @@ def validate_scene_report(
         try:
             glb = inspect_glb(Path(glb_path))
             metrics["glb"] = glb.to_dict()
+            if not glb.validator_available:
+                checks_not_run.append("gltf_validator")
+            issues.extend(_compare_with_file(meshes, glb.triangles_by_node))
+            has_images = any(imgs for o in meshes for imgs in (o.get("material_images") or {}).values())
+            if has_images and glb.image_count == 0:
+                issues.append(
+                    ValidationIssue(
+                        code="GLTF_TEXTURES_MISSING",
+                        layer="pbr",
+                        severity="error",
+                        message="The .blend has textures, but the GLB carries no image.",
+                    )
+                )
             if glb.validator_available and glb.validator_errors > 0:
                 issues.append(
                     ValidationIssue(
@@ -280,6 +424,8 @@ def validate_scene_report(
                     message=f"GLB inspection failed: {exc}",
                 )
             )
+    else:
+        checks_not_run.append("glb_file")
 
     if mesh_path is not None or glb_path is not None:
         target_mesh = Path(mesh_path) if mesh_path is not None else Path(glb_path)  # type: ignore[arg-type]
@@ -291,6 +437,34 @@ def validate_scene_report(
         )
         issues.extend(adv_issues)
         metrics.update(adv_metrics)
+        floaters = adv_metrics.get("floaters", {})
+        if not floaters.get("available") or floaters.get("error"):
+            checks_not_run.append("floaters")
+    else:
+        checks_not_run.append("floaters")
+
+    density = _texel_density(meshes)
+    if density is None:
+        checks_not_run.append("texel_density")
+    else:
+        metrics["texel_density_px_per_cm"] = density
+        lowest = float(active_profile.uv.get("texel_density_px_per_cm", {}).get("background", 0.0))
+        for name, value in density.items():
+            if value < lowest:
+                issues.append(
+                    ValidationIssue(
+                        code="TEXEL_DENSITY_LOW",
+                        layer="uv",
+                        severity="warning",
+                        object_name=name,
+                        message=(
+                            f"'{name}' has {value} px/cm, below the {lowest} of a background object. "
+                            "Use a larger texture, or remove faces that are never seen."
+                        ),
+                    )
+                )
+    # Named, so that "passed" is never read as "everything was checked".
+    metrics["checks_not_run"] = checks_not_run
 
     has_error = any(i.severity == "error" for i in issues)
     has_warning = any(i.severity == "warning" for i in issues)

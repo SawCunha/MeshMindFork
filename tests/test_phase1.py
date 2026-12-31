@@ -238,8 +238,14 @@ class TestGltfAndQualityGate(unittest.TestCase):
 
             hd = compute_hausdorff_distance(clean, clean, samples=1024)
             self.assertTrue(hd.available)
-            self.assertIsNotNone(hd.max_distance_m)
-            self.assertLess(hd.max_distance_m, 0.2)
+            self.assertLess(hd.max_distance_m, 1e-6, "a mesh is at no distance from itself")
+
+            moved = clean.with_name("moved.obj")
+            moved.write_text("".join(
+                f"v {float(x) + 0.05} {y} {z}\n" if kind == "v" else f"{kind} {x} {y} {z}\n"
+                for kind, x, y, z in (line.split()[:4] for line in cube_a.splitlines() if line.strip())
+            ), encoding="utf-8")
+            self.assertAlmostEqual(compute_hausdorff_distance(clean, moved).max_distance_m, 0.05, places=5)
 
     def test_asset_export_roundtrip_verify_uses_bridge(self) -> None:
         class FakeBridge:
@@ -321,13 +327,15 @@ class TestMcpServerAndBridge(unittest.TestCase):
 
         bridge_cmd = ScultaBridge(command=["sculta"])
         args = bridge_cmd.build_eval_args(Path("base.sculta"), Path("base.glb"), strict=True)
-        self.assertEqual(args, ["sculta", "eval", "--strict", "--out", "base.glb", "base.sculta"])
+        self.assertEqual(
+            args, ["sculta", "eval", "--strict", "--scene", "--out", "base.glb", "base.sculta"]
+        )
 
         class FakeSculta:
             available = True
             command = ["sculta"]
 
-            def eval_script(self, script_path: Path, output_path: Path, *, strict: bool = True) -> ScultaResult:
+            def eval_script(self, script_path: Path, output_path: Path, **_options: object) -> ScultaResult:
                 output_path.write_bytes(_make_minimal_glb({"asset": {"version": "2.0"}}))
                 return ScultaResult(
                     ok=True,

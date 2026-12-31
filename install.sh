@@ -1,17 +1,16 @@
 #!/bin/sh
 # Instalador do MeshMind (ambiente + skills/rules) para Linux e macOS.
 #
-# Uso direto de um clone:
-#   sh install.sh                         # valida/instala no projeto atual
-#   sh install.sh PASTA_DO_PROJETO        # instala skills/rules em outro projeto
-#   sh install.sh --para claude,agy       # escolhe os agentes
-#   sh install.sh --install-deps          # instala também dependências Python/QA
-#
-# Uso remoto (quando houver release publicada em GitHub Releases):
+# Na pasta do seu projeto:
 #   curl -fsSL https://github.com/mateus-fraga/MeshMind/releases/latest/download/install.sh | sh
+#   curl -fsSL .../install.sh | sh -s -- --para claude,agy      # com opções
+#   curl -fsSL .../install.sh | MESHMIND_VERSAO=v0.3.0 sh        # uma versão específica
 #
 # Para atualizar, rode o mesmo comando.
-# MESHMIND_VERSAO escolhe uma release específica (ex.: v0.1.0) ou 'local' (arquivos ao lado deste script).
+#
+# De um clone, com os arquivos dele e não os da versão publicada:
+#   MESHMIND_VERSAO=local sh install.sh PASTA_DO_PROJETO
+#   MESHMIND_VERSAO=local sh install.sh --install-deps           # ambiente de quem desenvolve o MeshMind
 set -eu
 
 REPO="mateus-fraga/MeshMind"
@@ -22,18 +21,31 @@ baixar() { # URL DESTINO
   else echo "Erro: instale curl ou wget e rode de novo." >&2; return 1; fi
 }
 
-baixar_versao() { # VERSAO DESTINO
+conferir_hash() { # ARQUIVO SHA256SUMS
+  # Pega um download corrompido ou trocado no caminho. Não protege de uma release adulterada:
+  # os dois arquivos vêm do mesmo lugar.
+  esperado="$(awk '$2 == "meshmind-skills.tar.gz" { print $1 }' "$2")"
+  if command -v sha256sum >/dev/null 2>&1; then obtido="$(sha256sum "$1" | cut -d ' ' -f 1)"
+  elif command -v shasum >/dev/null 2>&1; then obtido="$(shasum -a 256 "$1" | cut -d ' ' -f 1)"
+  else echo "Aviso: sem sha256sum nem shasum, o pacote não foi conferido." >&2; return 0; fi
+  [ -n "$esperado" ] && [ "$esperado" = "$obtido" ] && return 0
+  echo "Erro: o pacote baixado não confere com o SHA256SUMS da release. Nada foi instalado." >&2
+  return 1
+}
+
+baixar_versao() { # VERSAO DESTINO [ARQUIVO]
+  arquivo="${3:-meshmind-skills.tar.gz}"
   if [ -n "$1" ]; then
-    url="https://github.com/$REPO/releases/download/$1/meshmind-skills.tar.gz"
+    url="https://github.com/$REPO/releases/download/$1/$arquivo"
   else
-    url="https://github.com/$REPO/releases/latest/download/meshmind-skills.tar.gz"
+    url="https://github.com/$REPO/releases/latest/download/$arquivo"
   fi
   baixar "$url" "$2" 2>/dev/null && return 0
   if command -v gh >/dev/null 2>&1; then
     # shellcheck disable=SC2086
-    gh release download ${1:-} --repo "$REPO" --pattern meshmind-skills.tar.gz --output "$2" --clobber && return 0
+    gh release download ${1:-} --repo "$REPO" --pattern "$arquivo" --output "$2" --clobber && return 0
   fi
-  echo "Erro: não consegui baixar o pacote da release (${1:-mais recente})." >&2
+  echo "Erro: não consegui baixar $arquivo da release (${1:-mais recente})." >&2
   echo "Se estiver usando um clone local, rode com MESHMIND_VERSAO=local sh install.sh" >&2
   return 1
 }
@@ -57,6 +69,8 @@ principal() {
     esac
     echo "Baixando MeshMind (${versao:-última versão publicada})"
     baixar_versao "$versao" "$tmp/meshmind.tar.gz" || exit 1
+    baixar_versao "$versao" "$tmp/SHA256SUMS" SHA256SUMS || exit 1
+    conferir_hash "$tmp/meshmind.tar.gz" "$tmp/SHA256SUMS" || exit 1
     mkdir "$tmp/meshmind"
     tar -xzf "$tmp/meshmind.tar.gz" -C "$tmp/meshmind" --strip-components=1
     aqui="$tmp/meshmind"
@@ -78,4 +92,5 @@ principal() {
   uv run --no-project --python '>=3.11' "$aqui/scripts/install_skills.py" "$@"
 }
 
-principal "$@"
+# tests/test_checksum.sh carrega este arquivo só pelas funções.
+[ "${MESHMIND_SO_FUNCOES:-}" = "1" ] || principal "$@"

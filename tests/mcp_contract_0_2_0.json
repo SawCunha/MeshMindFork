@@ -1,0 +1,240 @@
+{
+ "profile_list": {
+  "properties": [],
+  "required": []
+ },
+ "profile_get": {
+  "properties": [
+   "name"
+  ],
+  "required": []
+ },
+ "blender_status": {
+  "properties": [],
+  "required": []
+ },
+ "sculta_status": {
+  "properties": [],
+  "required": []
+ },
+ "sculta_prototype_to_blender": {
+  "properties": [
+   "blend_out",
+   "glb_out",
+   "normalize_on_import",
+   "pivot",
+   "script_path",
+   "strict"
+  ],
+  "required": [
+   "script_path",
+   "glb_out",
+   "blend_out"
+  ]
+ },
+ "scene_inspect": {
+  "properties": [
+   "blend_in"
+  ],
+  "required": []
+ },
+ "scene_reset": {
+  "properties": [
+   "blend_out",
+   "scale_length"
+  ],
+  "required": []
+ },
+ "scene_import_mesh": {
+  "properties": [
+   "blend_in",
+   "blend_out",
+   "path"
+  ],
+  "required": [
+   "path"
+  ]
+ },
+ "mesh_create_primitive": {
+  "properties": [
+   "blend_in",
+   "blend_out",
+   "location",
+   "name",
+   "primitive",
+   "size"
+  ],
+  "required": []
+ },
+ "mesh_apply_modifier": {
+  "properties": [
+   "apply",
+   "blend_in",
+   "blend_out",
+   "modifier_type",
+   "object_name",
+   "settings"
+  ],
+  "required": [
+   "object_name",
+   "modifier_type"
+  ]
+ },
+ "material_assign_pbr": {
+  "properties": [
+   "base_color",
+   "blend_in",
+   "blend_out",
+   "material_name",
+   "metallic",
+   "object_name",
+   "roughness"
+  ],
+  "required": [
+   "object_name"
+  ]
+ },
+ "mesh_repair": {
+  "properties": [
+   "blend_in",
+   "blend_out",
+   "fill_holes_sides",
+   "merge_distance",
+   "object_names",
+   "triangulate"
+  ],
+  "required": []
+ },
+ "mesh_retopo": {
+  "properties": [
+   "blend_in",
+   "blend_out",
+   "object_name",
+   "strategy",
+   "target_tris",
+   "voxel_size"
+  ],
+  "required": [
+   "object_name"
+  ]
+ },
+ "mesh_generate_lods": {
+  "properties": [
+   "blend_in",
+   "blend_out",
+   "object_name",
+   "ratios"
+  ],
+  "required": [
+   "object_name"
+  ]
+ },
+ "asset_normalize_transforms": {
+  "properties": [
+   "blend_in",
+   "blend_out",
+   "object_names",
+   "pivot"
+  ],
+  "required": []
+ },
+ "uv_unwrap_and_pack": {
+  "properties": [
+   "blend_in",
+   "blend_out",
+   "gutter_px",
+   "object_names",
+   "texture_resolution"
+  ],
+  "required": []
+ },
+ "bake_pbr_maps": {
+  "properties": [
+   "blend_in",
+   "blend_out",
+   "cage_extrusion",
+   "high_object",
+   "low_object",
+   "output_dir",
+   "resolution",
+   "samples"
+  ],
+  "required": [
+   "low_object",
+   "output_dir"
+  ]
+ },
+ "asset_validate": {
+  "properties": [
+   "blend_in",
+   "category",
+   "glb_path",
+   "max_hausdorff_m",
+   "mesh_path",
+   "profile",
+   "reference_mesh_path",
+   "scene_data",
+   "strict_warnings"
+  ],
+  "required": []
+ },
+ "mesh_qa_advanced": {
+  "properties": [
+   "mesh_path",
+   "min_gap_m",
+   "reference_mesh_path",
+   "samples"
+  ],
+  "required": [
+   "mesh_path"
+  ]
+ },
+ "gltf_inspect": {
+  "properties": [
+   "path"
+  ],
+  "required": [
+   "path"
+  ]
+ },
+ "render_preview_views": {
+  "properties": [
+   "angles_deg",
+   "blend_in",
+   "mode",
+   "output_dir",
+   "resolution",
+   "samples"
+  ],
+  "required": [
+   "output_dir"
+  ]
+ },
+ "asset_export": {
+  "properties": [
+   "apply_modifiers",
+   "blend_in",
+   "category",
+   "format",
+   "output_path",
+   "profile",
+   "roundtrip_verify",
+   "seed",
+   "write_provenance",
+   "y_up"
+  ],
+  "required": [
+   "output_path"
+  ]
+ },
+ "blender_exec_python": {
+  "properties": [
+   "blend_in",
+   "blend_out",
+   "code"
+  ],
+  "required": [
+   "code"
+  ]
+ }
+}

@@ -37,6 +37,14 @@ class ScultaResult:
     exit_code: int = 0
     stdout: str = ""
     stderr: str = ""
+    preview_path: str | None = None
+    drawing_path: str | None = None
+
+    @property
+    def warnings(self) -> list[str]:
+        """Lines Sculta marks as WARN, such as a list of meshes left out of the scene."""
+        lines = (self.stdout + "\n" + self.stderr).splitlines()
+        return [line.strip() for line in lines if "WARN" in line]
 
 
 class ScultaBridge:
@@ -50,7 +58,17 @@ class ScultaBridge:
     def available(self) -> bool:
         return bool(self.command)
 
-    def build_eval_args(self, script_path: Path, output_path: Path, *, strict: bool = True) -> list[str]:
+    def build_eval_args(
+        self,
+        script_path: Path,
+        output_path: Path | None,
+        *,
+        strict: bool = True,
+        scene: bool = True,
+        preview_path: Path | None = None,
+        drawing_path: Path | None = None,
+        size: int = 1024,
+    ) -> list[str]:
         if not self.command:
             raise FileNotFoundError(
                 "Sculta CLI not found. Install sculta v0.6.0+ (MIT) or ensure `npx` is available."
@@ -58,18 +76,32 @@ class ScultaBridge:
         args = [*self.command, "eval"]
         if strict:
             args.append("--strict")
-        args.extend(["--out", str(output_path), str(script_path)])
+        if scene:
+            # Without it Sculta exports only the part that the script changed last.
+            args.append("--scene")
+        if output_path:
+            args.extend(["--out", str(output_path)])
+        if preview_path:
+            args.extend(["--critique", "--view", "quad", "--size", str(size)])
+            args.extend(["--render", str(preview_path)])
+        if drawing_path:
+            args.extend(["--draw", str(drawing_path)])
+        args.append(str(script_path))
         return args
 
     def eval_script(
         self,
         script_path: Path,
-        output_path: Path,
+        output_path: Path | None,
         *,
         strict: bool = True,
+        scene: bool = True,
+        preview_path: Path | None = None,
+        drawing_path: Path | None = None,
+        size: int = 1024,
     ) -> ScultaResult:
         script = Path(script_path)
-        out = Path(output_path)
+        wanted = [Path(p) for p in (output_path, preview_path, drawing_path) if p]
         if not script.is_file():
             return ScultaResult(ok=False, error=f"Sculta script not found: {script}", exit_code=2)
         if not self.command:
@@ -79,19 +111,38 @@ class ScultaBridge:
                 exit_code=127,
             )
 
-        out.parent.mkdir(parents=True, exist_ok=True)
-        cmd = self.build_eval_args(script, out, strict=strict)
+        for path in wanted:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            # A file from an earlier round must not pass for the result of this one.
+            path.unlink(missing_ok=True)
+        cmd = self.build_eval_args(
+            script,
+            output_path,
+            strict=strict,
+            scene=scene,
+            preview_path=preview_path,
+            drawing_path=drawing_path,
+            size=size,
+        )
         proc = subprocess.run(
             cmd,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=self.timeout_seconds,
             check=False,
         )
-        ok = proc.returncode == 0 and out.is_file()
+        ok = proc.returncode == 0 and all(p.is_file() for p in wanted)
+
+        def made(path: Path | None) -> str | None:
+            return str(path) if path and Path(path).is_file() else None
+
         return ScultaResult(
             ok=ok,
-            output_path=str(out) if out.is_file() else None,
+            output_path=made(output_path),
+            preview_path=made(preview_path),
+            drawing_path=made(drawing_path),
             script_sha256=sha256_file(script),
             error=None if ok else (proc.stderr.strip() or f"Sculta exited with code {proc.returncode}"),
             exit_code=proc.returncode,

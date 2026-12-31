@@ -13,13 +13,13 @@ import sys
 import traceback
 from pathlib import Path
 
-# Ensure `meshmind.blender_worker` is importable even when Blender uses its embedded Python.
+# Only this folder goes on the path. The one above may be the site-packages of the MCP server,
+# with a numpy built for another Python than the one inside Blender.
 _THIS_DIR = Path(__file__).resolve().parent
-_SRC_DIR = _THIS_DIR.parent.parent
-if str(_SRC_DIR) not in sys.path:
-    sys.path.insert(0, str(_SRC_DIR))
+if str(_THIS_DIR) not in sys.path:
+    sys.path.insert(0, str(_THIS_DIR))
 
-from meshmind.blender_worker.ops_games_pc import OPERATIONS  # noqa: E402
+from ops_games_pc import OPERATIONS  # noqa: E402
 
 
 def _parse_args() -> argparse.Namespace:

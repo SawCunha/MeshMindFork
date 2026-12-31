@@ -1,6 +1,6 @@
 """Advanced geometry QA checks: floaters detection and Hausdorff distance.
 
-Uses `trimesh` + `numpy` (and optionally `open3d` / `scipy`) when installed.
+Uses `trimesh` + `numpy` when installed.
 Degrades gracefully with clear availability flags when optional packages are absent.
 """
 
@@ -11,6 +11,9 @@ from pathlib import Path
 from typing import Any
 
 from meshmind.schemas import ValidationIssue
+
+
+COLLISION_PREFIXES = ("UCX_", "UBX_", "USP_", "UCP_")
 
 
 @dataclass
@@ -53,9 +56,16 @@ def _load_trimesh_merged(path: Path) -> tuple[Any, Any]:
     """Load a mesh or scene with `trimesh` and return (trimesh_module, Trimesh)."""
     import trimesh  # type: ignore[import-not-found]
 
-    loaded = trimesh.load(str(path), force="mesh")
+    loaded = trimesh.load(str(path))
     if isinstance(loaded, trimesh.Scene):
-        geoms = [g for g in loaded.geometry.values() if isinstance(g, trimesh.Trimesh)]
+        geoms = []
+        for node in loaded.graph.nodes_geometry:
+            # A collision hull around the asset would connect every loose piece to it.
+            if str(node).startswith(COLLISION_PREFIXES):
+                continue
+            matrix, name = loaded.graph[node]
+            if isinstance(loaded.geometry[name], trimesh.Trimesh):
+                geoms.append(loaded.geometry[name].copy().apply_transform(matrix))
         if not geoms:
             raise ValueError(f"No mesh geometry found in {path}")
         mesh = trimesh.util.concatenate(geoms)
@@ -76,13 +86,29 @@ def _bbox_gap_distance(min_a: list[float], max_a: list[float], min_b: list[float
     return sq ** 0.5
 
 
+def _reachable_from_main(bounds: list[tuple[list[float], list[float]]], gap: float) -> set[int]:
+    """Components that touch the main one, directly or through others (knob -> leg -> top)."""
+    reached = {0}
+    frontier = [0]
+    while frontier:
+        current = frontier.pop()
+        for idx in range(len(bounds)):
+            if idx not in reached and _bbox_gap_distance(*bounds[current], *bounds[idx]) < gap:
+                reached.add(idx)
+                frontier.append(idx)
+    return reached
+
+
 def _split_components(mesh: Any) -> list[Any]:
     """Split a Trimesh into connected face components with a pure-Python fallback."""
     # Weld vertices shared across UV/normal seams (common in exported GLB cubes)
     # so hard edges are not misclassified as disconnected floaters.
     welded = mesh.copy()
     if hasattr(welded, "merge_vertices"):
-        welded.merge_vertices()
+        try:
+            welded.merge_vertices(merge_tex=True, merge_norm=True)
+        except TypeError:
+            welded.merge_vertices()
     try:
         return list(welded.split(only_watertight=False))
     except ImportError:
@@ -143,13 +169,17 @@ def detect_floaters(
     main_bmin = [float(v) for v in main.bounds[0]]
     main_bmax = [float(v) for v in main.bounds[1]]
 
+    all_bounds = [
+        ([float(v) for v in p.bounds[0]], [float(v) for v in p.bounds[1]]) for p in parts_sorted
+    ]
+    reached = _reachable_from_main(all_bounds, min_gap_m)
+
     infos: list[ComponentInfo] = []
     floater_count = 0
     for idx, part in enumerate(parts_sorted):
-        bmin = [float(v) for v in part.bounds[0]]
-        bmax = [float(v) for v in part.bounds[1]]
+        bmin, bmax = all_bounds[idx]
         dist = 0.0 if idx == 0 else _bbox_gap_distance(bmin, bmax, main_bmin, main_bmax)
-        if idx > 0 and dist >= min_gap_m and (len(part.faces) / main_faces) <= min_floater_ratio:
+        if idx not in reached and (len(part.faces) / main_faces) <= min_floater_ratio:
             floater_count += 1
         infos.append(
             ComponentInfo(
@@ -198,29 +228,15 @@ def compute_hausdorff_distance(
     except (OSError, ValueError, RuntimeError) as exc:
         return HausdorffReport(available=True, backend="trimesh", error=f"{type(exc).__name__}: {exc}")
 
-    pts_a, _ = mesh_a.sample(samples, return_index=True)
-    pts_b, _ = mesh_b.sample(samples, return_index=True)
+    # Point to surface: between two clouds of samples, a mesh would be centimeters away from itself.
+    def points(mesh: Any) -> Any:
+        spread, _ = mesh.sample(samples, return_index=True)
+        corners = mesh.vertices[np.linspace(0, len(mesh.vertices) - 1, min(samples, len(mesh.vertices))).astype(int)]
+        return np.concatenate([spread, corners])
 
-    # Prefer Open3D or SciPy KD-tree when available; fall back to chunked NumPy pairwise distance.
-    try:
-        import open3d as o3d  # type: ignore[import-not-found]
-
-        pcd_a = o3d.geometry.PointCloud(o3d.utility.Vector3dVector(pts_a))
-        pcd_b = o3d.geometry.PointCloud(o3d.utility.Vector3dVector(pts_b))
-        d_ab = np.asarray(pcd_a.compute_point_cloud_distance(pcd_b))
-        d_ba = np.asarray(pcd_b.compute_point_cloud_distance(pcd_a))
-        backend = "open3d"
-    except ImportError:
-        try:
-            from scipy.spatial import cKDTree  # type: ignore[import-not-found]
-
-            d_ab, _ = cKDTree(pts_b).query(pts_a)
-            d_ba, _ = cKDTree(pts_a).query(pts_b)
-            backend = "trimesh+scipy"
-        except ImportError:
-            d_ab = _chunked_min_distances(np, pts_a, pts_b)
-            d_ba = _chunked_min_distances(np, pts_b, pts_a)
-            backend = "trimesh+numpy"
+    d_ab = _distance_to_surface(np, points(mesh_a), mesh_b.triangles)
+    d_ba = _distance_to_surface(np, points(mesh_b), mesh_a.triangles)
+    backend = "trimesh+numpy"
 
     max_dist = float(max(np.max(d_ab), np.max(d_ba)))
     mean_dist = float(0.5 * (np.mean(d_ab) + np.mean(d_ba)))
@@ -233,14 +249,40 @@ def compute_hausdorff_distance(
     )
 
 
-def _chunked_min_distances(np: Any, a: Any, b: Any, chunk_size: int = 256) -> Any:
-    mins = np.empty(len(a), dtype=np.float64)
-    for start in range(0, len(a), chunk_size):
-        chunk = a[start : start + chunk_size]
-        diff = chunk[:, None, :] - b[None, :, :]
-        dist_sq = np.sum(diff * diff, axis=2)
-        mins[start : start + chunk_size] = np.sqrt(np.min(dist_sq, axis=1))
-    return mins
+def _distance_to_surface(np: Any, points: Any, triangles: Any, chunk_size: int = 128) -> Any:
+    """Exact distance from each point to the nearest triangle."""
+    center = triangles.mean(axis=1)
+    radius = np.linalg.norm(triangles - center[:, None, :], axis=2).max(axis=1)
+    out = np.empty(len(points), dtype=np.float64)
+    for start in range(0, len(points), chunk_size):
+        chunk = points[start : start + chunk_size]
+        to_center = np.linalg.norm(chunk[:, None, :] - center[None, :, :], axis=2)
+        # A triangle farther than the nearest center, even at its closest corner, cannot win.
+        point_id, tri_id = np.nonzero(to_center - radius <= to_center.min(axis=1)[:, None])
+        found = np.full(len(chunk), np.inf)
+        np.minimum.at(found, point_id, _point_triangle_distance(np, chunk[point_id], triangles[tri_id]))
+        out[start : start + chunk_size] = found
+    return out
+
+
+def _point_triangle_distance(np: Any, p: Any, tri: Any) -> Any:
+    """Distance of each point to the triangle in the same row: to the plane inside, to the edges outside."""
+
+    def dot(u: Any, v: Any) -> Any:
+        return np.einsum("ij,ij->i", u, v)
+
+    best = np.full(len(p), np.inf)
+    normal = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    size = np.linalg.norm(normal, axis=1)
+    inside = size > 1e-18
+    for i in range(3):
+        start, edge = tri[:, i], tri[:, (i + 1) % 3] - tri[:, i]
+        length = np.maximum(dot(edge, edge), 1e-30)
+        along = np.clip(dot(p - start, edge) / length, 0.0, 1.0)
+        best = np.minimum(best, np.linalg.norm(p - start - along[:, None] * edge, axis=1))
+        inside &= dot(np.cross(edge, p - start), normal) >= 0
+    plane = np.abs(dot(p - tri[:, 0], normal)) / np.maximum(size, 1e-30)
+    return np.where(inside, plane, best)
 
 
 def evaluate_advanced_geometry_issues(
