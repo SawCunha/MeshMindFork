@@ -14,7 +14,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from meshmind.mcp_server import MeshMindMCPServer  # noqa: E402
 from meshmind.quality_gate import validate_scene_report  # noqa: E402
-from meshmind.rig_check import REQUIRED, _role, inspect_rig  # noqa: E402
+from meshmind.blender_worker.bone_roles import REQUIRED, role, roles  # noqa: E402
+from meshmind.rig_check import inspect_rig  # noqa: E402
 
 HUMAN = ["Hips", "Spine", "Head"] + [f"{b}_{s}" for s in "LR" for b in ("UpperArm", "LowerArm", "Hand", "UpperLeg", "LowerLeg", "Foot")]
 
@@ -134,7 +135,11 @@ class TestRigCheck(unittest.TestCase):
         }
         for origin, names in parts.items():
             with self.subTest(origin):
-                self.assertEqual(REQUIRED - {_role(n) for n in names}, set())
+                self.assertEqual(REQUIRED - {role(n) for n in names}, set())
+        # LeftLeg is a shin for Mixamo, and a thigh beside a LeftShin.
+        soma = roles({"Hips": None, "LeftLeg": "Hips", "LeftShin": "LeftLeg"})
+        self.assertEqual((soma["LeftLeg"], soma["LeftShin"]), ("left_upper_leg", "left_lower_leg"))
+        self.assertEqual(roles({"Hips": None, "LeftUpLeg": "Hips", "LeftLeg": "LeftUpLeg"})["LeftLeg"], "left_lower_leg")
         report, codes = self.inspect(Glb(HUMAN[:-1]).skin([[(0, 1.0)]]), humanoid=True)
         self.assertIn("RIG_HUMANOID", codes)
         self.assertEqual(report["humanoid_bones_missing"], ["right_foot"])
