@@ -220,7 +220,10 @@ def render_agent(path: pathlib.Path, agent: str) -> str:
     header, body = parse_frontmatter(path, ("name", "description", "model"))
     if agent == "claude":
         return read_text(path)[0]
-    read_only = "Edit" not in header.get("tools", "Edit") or "Edit" in header.get("disallowedTools", "")
+    allowed, denied = (
+        [t.strip() for t in header.get(key, default).split(",")] for key, default in (("tools", "Edit"), ("disallowedTools", ""))
+    )
+    read_only = "Edit" not in allowed or "Edit" in denied
     lines = [f"name: {header['name']}", f"description: {header['description']}"]
     if agent == "opencode":
         lines += ["mode: subagent", "permission:", "  task: deny"]

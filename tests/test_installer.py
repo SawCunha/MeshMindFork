@@ -292,6 +292,7 @@ class TestChoices(InstallerCase):
         self.assertIn("trigger: glob", read(".agents/rules/3d-assets.md"))
         self.assertIn("tools: Read", read(".claude/agents/asset-reviewer.md"))
         self.assertIn("edit: deny", read(".opencode/agents/asset-reviewer.md"))
+        self.assertNotIn("edit: deny", read(".opencode/agents/asset-shaper.md"))
         self.assertIn("mode: subagent", read(".opencode/agents/asset-finisher.md"))
         self.assertIn("subagent: true", read(".agents/agents/asset-finisher.md"))
         self.assertEqual(json.loads(read("opencode.json"))["mcp"]["meshmind"]["type"], "local")

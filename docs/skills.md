@@ -33,6 +33,15 @@ Separe em duas skills só quando cada parte for pedida sozinha. Tamanho não bas
 
 O orquestrador não repete as instruções das etapas: ele manda carregar a skill de cada uma. As aprovações ficam nele, porque um subagente não conversa com o usuário no meio do trabalho.
 
+### Como os agentes se comunicam
+
+- **A ficha do modelo é a memória comum.** Cada subagente começa sem ver a conversa, então tudo o que ele precisa está na ficha.
+- **Só o orquestrador escreve na ficha.** Os outros devolvem um bloco fixo: `STATUS`, arquivos, o que decidiram sozinhos e perguntas.
+- **Quem constrói não julga.** O `asset-reviewer` recebe as imagens e a ficha, sem a opinião de quem fez.
+- **Um construtor por asset**, porque dois gravariam no mesmo `.blend`. Assets diferentes podem ir em paralelo.
+
+Subagente novo segue o mesmo bloco de resposta e diz o que devolve quando falta informação.
+
 ### 3. Montar a pasta
 
 ```text
@@ -66,7 +75,7 @@ texture, reduce or re-export it. Not for creating a new object
 - Explique o motivo da regra. "Os LODs vêm por último porque copiam o UV" funciona melhor que "SEMPRE faça os LODs por último".
 - Chame as ferramentas pelo nome completo, como `meshmind:asset_validate`.
 - Diga o que fazer quando faltar o Blender ou o servidor MCP.
-- Marque onde parar e esperar o usuário: depois da forma e antes de exportar.
+- Marque onde parar e esperar o usuário: na ficha do modelo, depois da forma e antes de exportar.
 - Exija que a entrega diga o que **não** foi conferido.
 - Se os testes mostrarem o agente reescrevendo a mesma conta, transforme-a em script.
 
@@ -117,7 +126,7 @@ Os pedidos parecidos são os que mais ensinam: "reduz esse glb" é da `meshmind-
 Confira em cada rodada:
 
 - mostrou a forma e esperou a aprovação;
-- fez no máximo 3 perguntas antes de começar;
+- perguntou uso, aparência, textura e separação quando faltavam, em uma mensagem só;
 - não mudou a categoria nem um limite só para ser aprovado;
 - informou o que não conferiu.
 

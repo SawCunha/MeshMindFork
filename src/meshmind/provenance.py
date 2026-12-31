@@ -19,6 +19,7 @@ COMMERCIAL_SAFE_LICENSES = {
     "cc0-1.0",
     "isc",
     "procedural-blender",
+    "own-work",
 }
 
 

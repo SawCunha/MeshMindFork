@@ -18,6 +18,7 @@ Correções da Fase 1, encontradas rodando o pipeline em Blender 5.2.6 de verdad
 - **Malha que já tem textura** pode ganhar UV novo: a cor antiga é transferida no bake.
 - **Shape keys** preservadas também no FBX, que não leva mais câmera nem luz.
 - **Proveniência:** malha externa só é `commercial_safe` com `license_id`; versões do MeshMind e do Blender corretas.
+- **Ferramenta nova `material_from_textures`:** aplica texturas de madeira, metal ou pedra no tamanho real, com o veio no sentido da peça, e o bake leva tudo para o atlas. A licença da textura vai para a proveniência.
 - **Distância entre malhas** medida até a superfície. Antes, um arquivo comparado com ele mesmo podia reprovar (`GEO_HAUSDORFF_EXCEEDED`).
 - **Prévias** com três luzes e uma folha com todas as vistas.
 
@@ -33,8 +34,10 @@ Correções da Fase 1, encontradas rodando o pipeline em Blender 5.2.6 de verdad
   | `rigging-qa-blender` | `meshmind-rig-check` |
 
 - **Guia [docs/skills.md](docs/skills.md)** de construção e validação de skills, com pedidos de teste de disparo em `tests/skill-evals/`.
+- **Ficha do modelo:** antes de modelar, a skill pergunta onde o modelo vai ser usado, como deve ser, a textura de cada material e que peças são separadas. A ficha mostra em que etapa a construção está, guarda o histórico e permite retomar em outra conversa.
+- **Texturas:** guia de sites grátis com a regra de cada um, script `fetch_texture.py` que baixa só CC0 do Poly Haven e do ambientCG, e exemplo de madeira e ferro procedurais com o MaterialCraft, do ArtCraft, em `examples/materialcraft/`. Nenhum usa IA.
 - **Rodadas de aprovação:** a forma é mostrada ao usuário antes de UV e bake, e o material antes de exportar.
-- Subagentes `asset-reviewer` e `asset-finisher`.
+- **Construção e revisão por subagentes:** `asset-shaper` faz a forma, `asset-finisher` o acabamento e `asset-reviewer` confere sem ter feito. Eles respondem à `meshmind-asset` em um formato fixo, e só ela fala com o usuário.
 - Hooks do Claude Code: perguntam antes de script solto no Blender e cobram o Quality Gate do que foi exportado.
 - Só uma rule vai para o projeto do usuário, e só carrega com arquivo 3D. As de desenvolvimento ficam neste repositório.
 - Unity: BlendShape de 0 a 100 é do FBX (0 a 1 no glTFast), LOD Group automático é do FBX, e a Mask Map vai em dois campos no URP. Script `orm_to_mask.py` faz a conversão.

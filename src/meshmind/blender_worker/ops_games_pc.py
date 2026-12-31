@@ -26,6 +26,8 @@ LOD_SUFFIX_RE = re.compile(r"_LOD(\d+)$")
 COLLISION_PREFIXES = ("UCX_", "UBX_", "USP_", "UCP_")
 SOURCES_PROP = "meshmind_sources"
 SOURCE_UV = "UVMap_Source"
+# Coordinates in meters for tiling textures. Only the bake reads them.
+TILE_UV = "UVMap_Tile"
 
 
 def _lod_level(name: str) -> int:
@@ -542,9 +544,8 @@ def op_mesh_apply_modifier(params: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def op_material_assign_pbr(params: dict[str, Any]) -> dict[str, Any]:
-    _load_or_reset_blend(params.get("blend_in"))
-    obj = _get_object(params["object_name"])
+def _material_for(obj: Any, params: dict[str, Any]) -> tuple[Any, Any]:
+    """The material named in params, on the object, with its Principled BSDF."""
     mat_name = str(params.get("material_name", f"M_{obj.name.removeprefix('SM_')}"))
     mat = bpy.data.materials.get(mat_name) or bpy.data.materials.new(name=mat_name)
     if not mat.node_tree:
@@ -560,16 +561,6 @@ def op_material_assign_pbr(params: dict[str, Any]) -> dict[str, Any]:
     if not output.inputs["Surface"].is_linked:
         nt.links.new(bsdf.outputs["BSDF"], output.inputs["Surface"])
 
-    if "base_color" in params:
-        rgba = list(params["base_color"])
-        if len(rgba) == 3:
-            rgba.append(1.0)
-        bsdf.inputs["Base Color"].default_value = rgba
-    if "metallic" in params:
-        bsdf.inputs["Metallic"].default_value = float(params["metallic"])
-    if "roughness" in params:
-        bsdf.inputs["Roughness"].default_value = float(params["roughness"])
-
     slots = obj.data.materials
     # A material that the object already uses is edited where it is.
     if mat.name not in [m.name for m in slots if m]:
@@ -580,13 +571,182 @@ def op_material_assign_pbr(params: dict[str, Any]) -> dict[str, Any]:
             slots.append(mat)
         else:
             raise ValueError(f"'{obj.name}' has {len(slots)} material slot(s); slot {slot} is out of range.")
+    return mat, bsdf
+
+
+def op_material_assign_pbr(params: dict[str, Any]) -> dict[str, Any]:
+    _load_or_reset_blend(params.get("blend_in"))
+    obj = _get_object(params["object_name"])
+    mat, bsdf = _material_for(obj, params)
+    if "base_color" in params:
+        rgba = list(params["base_color"])
+        if len(rgba) == 3:
+            rgba.append(1.0)
+        bsdf.inputs["Base Color"].default_value = rgba
+    if "metallic" in params:
+        bsdf.inputs["Metallic"].default_value = float(params["metallic"])
+    if "roughness" in params:
+        bsdf.inputs["Roughness"].default_value = float(params["roughness"])
 
     _save_blend(params.get("blend_out"))
     return {
         "object_name": obj.name,
         "material_name": mat.name,
-        "material_slots": [m.name if m else None for m in slots],
+        "material_slots": [m.name if m else None for m in obj.data.materials],
         "geometry_hash": _mesh_geometry_hash(obj),
+    }
+
+
+def _tile_coordinates(obj: Any, slots: set[int], along: str, vertical: bool) -> int:
+    """Write TILE_UV in meters on the faces of these slots, with the grain running along each piece."""
+    mesh = obj.data
+    layers = mesh.uv_layers
+    if not layers:
+        layers.new(name="UVMap")  # so that nothing takes the tile layer for the real one
+    active = layers.active.name
+    render = next((x.name for x in layers if x.active_render), active)
+    if TILE_UV not in layers:
+        layers.new(name=TILE_UV, do_init=False)
+        layers.active = layers[active]
+        layers[render].active_render = True
+
+    scale = obj.matrix_world.to_scale()
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    uv = bm.loops.layers.uv[TILE_UV]
+    pending = {f for f in bm.faces if f.material_index in slots}
+    pieces = 0
+    while pending:
+        piece, queue = [], [pending.pop()]
+        while queue:
+            face = queue.pop()
+            piece.append(face)
+            near = {f for v in face.verts for f in v.link_faces if f in pending}
+            pending -= near
+            queue.extend(near)
+        points = [Vector(c * s for c, s in zip(v.co, scale)) for f in piece for v in f.verts]
+        sides = [max(p[i] for p in points) - min(p[i] for p in points) for i in range(3)]
+        main = sides.index(max(sides)) if along == "auto" else "xyz".index(along)
+        # Without a shift, every leg of a table would show the same knot.
+        shift = (0.37 * pieces, 0.61 * pieces)
+        pieces += 1
+        for face in piece:
+            normal = [abs(c) for c in face.normal]
+            facing = normal.index(max(normal))
+            u = main if main != facing else (facing + 1) % 3
+            v = 3 - facing - u
+            # Keep U x V pointing out of the face, or the relief would look carved from inside.
+            side = 1 if (u + 1) % 3 == v else -1
+            flip = side if face.normal[facing] >= 0 else -side
+            for loop in face.loops:
+                p = [c * s for c, s in zip(loop.vert.co, scale)]
+                a, b = p[u], flip * p[v]
+                # Turned here and not in the shader, so that the normal map turns with it.
+                loop[uv].uv = (shift[0] - b, shift[1] + a) if vertical else (shift[0] + a, shift[1] + b)
+    bm.to_mesh(mesh)
+    bm.free()
+    return pieces
+
+
+def op_material_from_textures(params: dict[str, Any]) -> dict[str, Any]:
+    """Build a tiling PBR material from image files, at a real-world size, ready for the bake."""
+    files = {k: Path(v) for k, v in dict(params["textures"]).items() if v}
+    unknown = set(files) - {"base_color", "normal", "roughness", "metallic", "orm"}
+    if unknown:
+        raise ValueError(f"Unknown texture(s): {', '.join(sorted(unknown))}.")
+    if "base_color" not in files:
+        raise ValueError("textures needs at least base_color.")
+    for path in files.values():
+        if not path.is_file():
+            raise FileNotFoundError(f"Texture not found: {path}")
+    size = float(params.get("tile_size_m", 1.0))
+    if size <= 0:
+        raise ValueError("tile_size_m must be larger than 0.")
+    along = str(params.get("along", "auto")).lower()
+    if along not in {"auto", "x", "y", "z"}:
+        raise ValueError(f"Unsupported along: {along} (use auto, x, y or z).")
+    direction = str(params.get("texture_direction", "horizontal")).lower()
+    if direction not in {"horizontal", "vertical"}:
+        raise ValueError(f"Unsupported texture_direction: {direction} (use horizontal or vertical).")
+    convention = str(params.get("normal_convention", "opengl")).lower()
+    if convention not in {"opengl", "directx"}:
+        raise ValueError(f"Unsupported normal_convention: {convention} (use opengl or directx).")
+
+    _load_or_reset_blend(params.get("blend_in"))
+    obj = _get_object(params["object_name"])
+    _make_single_user(obj)
+    mat, bsdf = _material_for(obj, params)
+    nt = mat.node_tree
+    keep = {bsdf, *(n for n in nt.nodes if n.type == "OUTPUT_MATERIAL")}
+    for node in [n for n in nt.nodes if n not in keep]:
+        nt.nodes.remove(node)
+    slots = {i for i, m in enumerate(obj.data.materials) if m == mat}
+    pieces = _tile_coordinates(obj, slots, along, direction == "vertical")
+    if not pieces:
+        raise ValueError(f"No face of '{obj.name}' uses material '{mat.name}'.")
+
+    uv_node = nt.nodes.new("ShaderNodeUVMap")
+    uv_node.uv_map = TILE_UV
+    mapping = nt.nodes.new("ShaderNodeMapping")
+    mapping.inputs["Scale"].default_value = (1 / size, 1 / size, 1)
+    offset = [float(x) for x in params.get("offset_m") or (0, 0)]
+    if len(offset) != 2:
+        raise ValueError("offset_m needs two numbers: along the image and up the image.")
+    mapping.inputs["Location"].default_value = (offset[0] / size, offset[1] / size, 0)
+    nt.links.new(uv_node.outputs["UV"], mapping.inputs["Vector"])
+
+    def texture(key: str, color_space: str) -> Any:
+        node = nt.nodes.new("ShaderNodeTexImage")
+        node.image = bpy.data.images.load(str(files[key].resolve()), check_existing=False)
+        _set_color_space(node.image, color_space)
+        node.image.pack()
+        nt.links.new(mapping.outputs["Vector"], node.inputs["Vector"])
+        return node.outputs["Color"]
+
+    nt.links.new(texture("base_color", "sRGB"), bsdf.inputs["Base Color"])
+    if "orm" in files:
+        split = nt.nodes.new("ShaderNodeSeparateColor")
+        nt.links.new(texture("orm", "Non-Color"), split.inputs["Color"])
+        nt.links.new(split.outputs["Green"], bsdf.inputs["Roughness"])
+        nt.links.new(split.outputs["Blue"], bsdf.inputs["Metallic"])
+    for key, socket, default in (("roughness", "Roughness", 0.6), ("metallic", "Metallic", 0.0)):
+        if key in files:
+            nt.links.new(texture(key, "Non-Color"), bsdf.inputs[socket])
+        elif "orm" not in files:
+            bsdf.inputs[socket].default_value = float(params.get(key, default))
+    if "normal" in files:
+        color = texture("normal", "Non-Color")
+        if convention == "directx":
+            split = nt.nodes.new("ShaderNodeSeparateColor")
+            invert = nt.nodes.new("ShaderNodeMath")
+            invert.operation = "SUBTRACT"
+            invert.inputs[0].default_value = 1.0
+            join = nt.nodes.new("ShaderNodeCombineColor")
+            nt.links.new(color, split.inputs["Color"])
+            nt.links.new(split.outputs["Green"], invert.inputs[1])
+            nt.links.new(split.outputs["Red"], join.inputs["Red"])
+            nt.links.new(invert.outputs["Value"], join.inputs["Green"])
+            nt.links.new(split.outputs["Blue"], join.inputs["Blue"])
+            color = join.outputs["Color"]
+        normal_map = nt.nodes.new("ShaderNodeNormalMap")
+        normal_map.uv_map = TILE_UV
+        normal_map.inputs["Strength"].default_value = float(params.get("normal_strength", 1.0))
+        nt.links.new(color, normal_map.inputs["Color"])
+        nt.links.new(normal_map.outputs["Normal"], bsdf.inputs["Normal"])
+
+    source = {"kind": "texture", "file": files["base_color"].name, "license": str(params.get("license_id", "unknown"))}
+    if params.get("source_url"):
+        source["url"] = str(params["source_url"])
+    _set_sources(obj, [*_get_sources(obj), source])
+    _save_blend(params.get("blend_out"))
+    return {
+        "object_name": obj.name,
+        "material_name": mat.name,
+        "pieces": pieces,
+        "source": source,
+        "warnings": [] if source["license"] != "unknown" else [
+            "No license_id: the export will be recorded as not cleared for commercial use."
+        ],
     }
 
 
@@ -760,6 +920,10 @@ def op_mesh_generate_lods(params: dict[str, Any]) -> dict[str, Any]:
     return {"lods": created, "warnings": warnings}
 
 
+def _reads_tile_uv(mat: Any) -> bool:
+    return any(n.type == "UVMAP" and n.uv_map == TILE_UV for n in mat.node_tree.nodes)
+
+
 def _keep_source_uv(obj: Any) -> None:
     """Move the current UVs to their own layer and make the textures read from it.
 
@@ -811,7 +975,9 @@ def op_uv_unwrap_and_pack(params: dict[str, Any]) -> dict[str, Any]:
     for obj in objects:
         _make_single_user(obj)
         layers = obj.data.uv_layers
-        if layers and SOURCE_UV not in layers and any(map(_material_images, obj.data.materials)):
+        # Tiling textures read their own layer, so the new layout does not disturb them.
+        textured = any(_material_images(m) and not _reads_tile_uv(m) for m in obj.data.materials)
+        if layers and SOURCE_UV not in layers and textured:
             _keep_source_uv(obj)
             warnings.append(
                 f"'{obj.name}' already has textures. They keep their old layout, in {SOURCE_UV}, "
@@ -1075,9 +1241,10 @@ def op_bake_pbr_maps(params: dict[str, Any]) -> dict[str, Any]:
         material = _build_baked_material(low_obj, name, outputs).name
         if high_obj:
             _set_sources(low_obj, [*_get_sources(low_obj), *_get_sources(high_obj)])
-        old_uv = low_obj.data.uv_layers.get(SOURCE_UV)
-        if old_uv is not None:
-            low_obj.data.uv_layers.remove(old_uv)
+        for layer in (SOURCE_UV, TILE_UV):
+            old_uv = low_obj.data.uv_layers.get(layer)
+            if old_uv is not None:
+                low_obj.data.uv_layers.remove(old_uv)
         if any(_lod_level(n) for n in hidden):
             warnings.append("LODs were created before this bake: run mesh_generate_lods again.")
     _save_blend(params.get("blend_out"))
@@ -1368,6 +1535,7 @@ OPERATIONS = {
     "mesh_create_primitive": op_mesh_create_primitive,
     "mesh_apply_modifier": op_mesh_apply_modifier,
     "material_assign_pbr": op_material_assign_pbr,
+    "material_from_textures": op_material_from_textures,
     "mesh_join": op_mesh_join,
     "asset_normalize_transforms": op_asset_normalize_transforms,
     "mesh_repair": op_mesh_repair,

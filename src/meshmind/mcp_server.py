@@ -13,7 +13,7 @@ from meshmind.blender_bridge import BlenderBridge
 from meshmind.geometry_qa import compute_hausdorff_distance, detect_floaters
 from meshmind.gltf_check import inspect_glb
 from meshmind.profiles import list_profiles, load_profile
-from meshmind.provenance import write_provenance_for_asset
+from meshmind.provenance import is_commercial_safe, write_provenance_for_asset
 from meshmind.quality_gate import validate_scene_report
 from meshmind.sculta_bridge import MINIMUM_RECOMMENDED_VERSION, ScultaBridge
 from meshmind.security import ExecutionPolicy, SecurityError
@@ -24,6 +24,7 @@ SCENE_EDITS = {
     "mesh_apply_modifier",
     "mesh_join",
     "material_assign_pbr",
+    "material_from_textures",
     "mesh_repair",
     "mesh_retopo",
     "mesh_generate_lods",
@@ -277,6 +278,69 @@ class MeshMindMCPServer:
                 required=["object_name"],
             ),
             lambda args: self._run_worker("material_assign_pbr", args),
+        )
+
+        self._register(
+            _tool_spec(
+                "material_from_textures",
+                "Build a material from tiling texture files (wood, metal, stone) at a real-world size. Run it "
+                "after mesh_join and before bake_pbr_maps, which transfers the result to the UV of the asset. "
+                "It replaces the material of the same name on the object.",
+                {
+                    "object_name": {"type": "string"},
+                    "material_name": {"type": "string"},
+                    "textures": {
+                        "type": "object",
+                        "description": "Paths of the image files. base_color is required.",
+                        "properties": {
+                            "base_color": {"type": "string"},
+                            "normal": {"type": "string"},
+                            "roughness": {"type": "string"},
+                            "metallic": {"type": "string"},
+                            "orm": {"type": "string", "description": "G = roughness, B = metallic."},
+                        },
+                        "required": ["base_color"],
+                    },
+                    "tile_size_m": {
+                        "type": "number",
+                        "default": 1.0,
+                        "description": "Meters covered by one repetition of the texture.",
+                    },
+                    "along": {
+                        "type": "string",
+                        "enum": ["auto", "x", "y", "z"],
+                        "default": "auto",
+                        "description": "Direction of the grain. auto: the longest side of each piece.",
+                    },
+                    "texture_direction": {
+                        "type": "string",
+                        "enum": ["horizontal", "vertical"],
+                        "default": "horizontal",
+                        "description": "How the grain runs in the image.",
+                    },
+                    "offset_m": {
+                        "type": "array",
+                        "items": {"type": "number"},
+                        "minItems": 2,
+                        "maxItems": 2,
+                        "description": "Shift of the image in meters, to put its joints on modeled ones.",
+                    },
+                    "normal_convention": {"type": "string", "enum": ["opengl", "directx"], "default": "opengl"},
+                    "normal_strength": {"type": "number", "default": 1.0},
+                    "roughness": {"type": "number", "description": "Used when there is no map. Default 0.6."},
+                    "metallic": {"type": "number", "description": "Used when there is no map. Default 0."},
+                    "slot": {"type": "integer", "default": 0},
+                    "license_id": {
+                        "type": "string",
+                        "description": "License of the textures, e.g. CC0-1.0, or own-work when the user made them.",
+                    },
+                    "source_url": {"type": "string", "description": "Page the textures came from."},
+                    "blend_in": {"type": "string"},
+                    "blend_out": {"type": "string"},
+                },
+                required=["object_name", "textures"],
+            ),
+            lambda args: self._run_worker("material_from_textures", args),
         )
 
         self._register(
@@ -680,7 +744,11 @@ class MeshMindMCPServer:
             sources = export_data.get("sources", [])
             external = [s for s in sources if s.get("kind") == "external"]
             # Nobody but the user knows the license of a file that came from outside.
-            default_license = "unknown" if external else "procedural-blender"
+            unclear = [
+                s for s in sources
+                if s.get("kind") == "texture" and not is_commercial_safe(s.get("license", "unknown"))
+            ]
+            default_license = "unknown" if external or unclear else "procedural-blender"
             default_version = f"blender-{export_data.get('blender_version', 'unknown')}"
             sidecar = write_provenance_for_asset(
                 exported_path,
@@ -689,6 +757,8 @@ class MeshMindMCPServer:
                 backend=str(args.get("backend", "procedural_blender")),
                 backend_version=str(args.get("backend_version", default_version)),
                 license_id=str(args.get("license_id", default_license)),
+                # license_id speaks for the mesh. It cannot clear a texture of unknown license.
+                commercial_safe=False if unclear else None,
                 sources=sources,
                 seed=args.get("seed"),
                 upstream_generator=args.get("upstream_generator"),

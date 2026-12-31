@@ -80,7 +80,7 @@ class TestSkills(unittest.TestCase):
         self.assertEqual(len({c["query"] for c in cases}), len(cases))
 
     def test_budget_table_matches_the_profile(self) -> None:
-        text = (ROOT / ".agents/skills/meshmind-asset/references/brief-defaults.md").read_text()
+        text = (ROOT / ".agents/skills/meshmind-asset/references/model-sheet.md").read_text()
         for name, budget in load_profile().raw["budgets"].items():
             row = next(line for line in text.splitlines() if line.startswith(f"| `{name}`"))
             self.assertIn(f"{budget['tris_min']:,} to {budget['tris_max']:,}", row)
@@ -134,6 +134,15 @@ class TestSkillScripts(unittest.TestCase):
             glb.write_bytes(struct.pack("<III", 0x46546C67, 2, 20 + len(text)) + struct.pack("<II", len(text), 0x4E4F534A) + text)
             data = json.loads(self.run_script("meshmind-finish/scripts/check_glb.py", str(glb), "--json"))
         self.assertEqual((data["size_m"], data["base_height_m"], data["triangles"]), ([2, 1, 1], 1, 2))
+
+    def test_fetch_texture_only_talks_to_the_two_sites(self) -> None:
+        script = str(ROOT / ".agents/skills/meshmind-finish/scripts/fetch_texture.py")
+        code = f"import runpy, sys; runpy.run_path({script!r})['fetch'](sys.argv[1])"
+        for url in ("https://www.sharetextures.com/x", "http://ambientcg.com/x", "file:///etc/passwd"):
+            done = subprocess.run([sys.executable, "-B", "-c", code, url], capture_output=True, text=True)
+            self.assertIn("Refused address", done.stderr)
+        done = subprocess.run([sys.executable, "-B", script, "get", "polyhaven", "../x"], capture_output=True, text=True)
+        self.assertIn("Invalid id", done.stderr)
 
     def test_orm_to_mask(self) -> None:
         try:

@@ -51,7 +51,7 @@ Com opções (ex.: escolher agentes):
 curl -fsSL https://github.com/mateus-fraga/MeshMind/releases/latest/download/install.sh | sh -s -- --para claude,agy
 ```
 
-Entram no projeto 5 skills, 2 subagentes, 1 rule, os hooks do Claude Code e o servidor MCP. O que já era seu não é trocado.
+Entram no projeto 5 skills, 3 subagentes, 1 rule, os hooks do Claude Code e o servidor MCP. O que já era seu não é trocado.
 
 **Para atualizar, rode o mesmo comando.** Ele lembra as escolhas em `.meshmind-skills/install.json` e guarda em `.meshmind-skills/previous/` o que você editou.
 
@@ -65,7 +65,7 @@ Peça com as suas palavras, por exemplo: *"faz uma mesa de centro de madeira e m
 
 ```mermaid
 flowchart LR
-    A[Pedido] --> B[Briefing:<br>até 3 perguntas]
+    A[Pedido] --> B[Ficha do modelo:<br>uso, aparência,<br>textura e peças]
     B --> C[Prévia da forma<br>no Sculta, em segundos]
     C --> D{Você aprova?}
     D -- muda --> C
@@ -76,15 +76,16 @@ flowchart LR
     G --> H[GLB ou FBX +<br>relatório]
 ```
 
-Se preferir sem paradas, diga "pode fazer direto".
+Se preferir sem paradas, diga "pode fazer direto". Mesmo assim, ele pergunta o que faltar na ficha.
 
 | | Nome | Para quê |
 | :-- | :-- | :-- |
 | Skill | `meshmind-asset` | **Comece por aqui.** Cria um prop do pedido à entrega, chamando as outras |
 | Skill | `meshmind-shape` | Só a forma, em rodadas rápidas no Sculta |
-| Skill | `meshmind-finish` | Conserta, texturiza, faz LODs, valida e exporta uma malha que já existe |
+| Skill | `meshmind-finish` | Conserta, aplica texturas CC0 ou suas, faz LODs, valida e exporta uma malha que já existe |
 | Skill | `meshmind-unity` | Leva o asset para a Unity: LOD Group, Mask Map, lightmap, Avatar |
 | Skill | `meshmind-rig-check` | Confere à mão um rig de personagem |
+| Subagente | `asset-shaper` | Faz a forma e as mudanças que você pede, e devolve a imagem e as dúvidas |
 | Subagente | `asset-reviewer` | Olha as imagens sem ter feito o asset e aponta defeitos. Não corrige |
 | Subagente | `asset-finisher` | Leva a forma aprovada até o arquivo final |
 | Hooks | Claude Code | Perguntam antes de script solto no Blender e cobram o Quality Gate do que foi exportado |

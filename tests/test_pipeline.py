@@ -85,6 +85,16 @@ class PipelineCase(unittest.TestCase):
     def box(self, name: str, dimensions: list[float], location: list[float]) -> None:
         self.call("mesh_create_primitive", name=name, dimensions=dimensions, location=location)
 
+    def python(self, code: str) -> None:
+        """Prepare a scene the typed tools cannot build."""
+        from meshmind.blender_bridge import BlenderBridge
+        from meshmind.security import ExecutionPolicy
+
+        args = {"code": code, "blend_out": self.blend, "blend_in": self.blend if self.started else None}
+        result = BlenderBridge(policy=ExecutionPolicy(True)).run("blender_exec_python", args)
+        self.assertTrue(result.ok, result.error)
+        self.started = True
+
     def table(self) -> None:
         """A top and four legs, away from the origin and lifted off the ground."""
         self.box("SM_Top", [1.1, 0.6, 0.04], [3.0, 2.0, 1.4])
@@ -217,16 +227,6 @@ class TestGateIsHonest(PipelineCase):
 
 class TestAttachedAndMixedMeshes(PipelineCase):
     """Cases that a review of 0.3.0 broke before the release."""
-
-    def python(self, code: str) -> None:
-        """Prepare a scene the typed tools cannot build."""
-        from meshmind.blender_bridge import BlenderBridge
-        from meshmind.security import ExecutionPolicy
-
-        args = {"code": code, "blend_out": self.blend, "blend_in": self.blend if self.started else None}
-        result = BlenderBridge(policy=ExecutionPolicy(True)).run("blender_exec_python", args)
-        self.assertTrue(result.ok, result.error)
-        self.started = True
 
     def test_socket_follows_the_part(self) -> None:
         self.box("SM_A", [2, 2, 2], [5, 0, 0])
@@ -368,6 +368,54 @@ class TestTextures(PipelineCase):
 
         views = self.call("render_preview_views", output_dir=str(self.dir / "p"), resolution=[48, 48], samples=1)
         self.assertEqual(read_png(views["contact_sheet"])[0], 96)
+
+    def stripes(self) -> str:
+        """8x8 PNG with the top half red and the bottom half blue: the grain runs along U."""
+        rows = b"".join(b"\0" + (b"\xff\0\0" if y < 4 else b"\0\0\xff") * 8 for y in range(8))
+        chunks = [(b"IHDR", struct.pack(">IIBBBBB", 8, 8, 8, 2, 0, 0, 0)), (b"IDAT", zlib.compress(rows)), (b"IEND", b"")]
+        path = self.dir / "stripes.png"
+        path.write_bytes(b"\x89PNG\r\n\x1a\n" + b"".join(
+            struct.pack(">I", len(d)) + k + d + struct.pack(">I", zlib.crc32(k + d)) for k, d in chunks))
+        return str(path)
+
+    def test_tiling_textures_reach_the_glb(self) -> None:
+        self.box("SM_Board", [1.0, 0.2, 0.05], [0, 0, 0])
+        made = self.call(
+            "material_from_textures", object_name="SM_Board", material_name="M_Wood", tile_size_m=0.1,
+            textures={"base_color": self.stripes()}, license_id="CC0-1.0", source_url="https://example.com/wood",
+        )
+        self.assertEqual((made["pieces"], made["warnings"]), (1, []))
+        with self.assertRaisesRegex(RuntimeError, "offset_m"):
+            self.call("material_from_textures", object_name="SM_Board", textures={"base_color": self.stripes()}, offset_m=[1])
+        self.assertEqual(self.call("uv_unwrap_and_pack", texture_resolution=128, gutter_px=4)["warnings"], [])
+        baked = self.call("bake_pbr_maps", low_object="SM_Board", output_dir=str(self.dir), resolution=128, samples=1)
+        self.assertEqual(self.objects()["SM_Board"]["uv_maps"], ["UVMap"])
+        _, pixels = read_png(baked["baked_maps"]["base_color"])
+        red = sum(p[0] > 200 and p[2] < 60 for p in pixels)
+        blue = sum(p[2] > 200 and p[0] < 60 for p in pixels)
+        self.assertGreater(min(red, blue), 500)
+        self.assertAlmostEqual(red / blue, 1, delta=0.35)
+        out = self.call("asset_export", output_path=str(self.dir / "b.glb"))
+        record = json.loads(Path(out["provenance_path"]).read_text())
+        self.assertTrue(record["commercial_safe"])
+        self.assertEqual(record["sources"][0]["url"], "https://example.com/wood")
+
+    def test_grain_follows_the_longest_side(self) -> None:
+        self.box("SM_Post", [0.1, 0.1, 1.0], [0, 0, 0])
+        self.call("material_from_textures", object_name="SM_Post", textures={"base_color": self.stripes()})
+        self.python(
+            "m = bpy.data.objects['SM_Post'].data\n"
+            "for p in m.polygons:\n"
+            "    if abs(p.normal.z) > 0.5: continue\n"
+            "    us = [m.uv_layers['UVMap_Tile'].uv[i].vector.x for i in p.loop_indices]\n"
+            "    assert abs(max(us) - min(us) - 1.0) < 1e-4, us"
+        )
+
+    def test_license_of_the_mesh_does_not_clear_the_texture(self) -> None:
+        self.box("SM_Board", [1, 1, 1], [0, 0, 0])
+        self.call("material_from_textures", object_name="SM_Board", textures={"base_color": self.stripes()})
+        out = self.call("asset_export", output_path=str(self.dir / "b.glb"), license_id="CC0-1.0")
+        self.assertFalse(json.loads(Path(out["provenance_path"]).read_text())["commercial_safe"])
 
     def test_shared_material_of_another_object_is_not_replaced(self) -> None:
         for name, x in (("SM_A", 0), ("SM_B", 3)):

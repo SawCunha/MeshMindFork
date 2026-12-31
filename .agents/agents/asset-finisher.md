@@ -5,7 +5,7 @@ disallowedTools: Agent, Write, Edit, NotebookEdit
 model: sonnet
 ---
 
-You finish one asset. The request must give you the approved shape (`.sculta` or `.blend`), the final name, the category, the texture size, the target format and the output folder. If one is missing, return and say which.
+You finish one asset. The request must give you the approved shape (`.sculta` or `.blend`), the final name, the category, the texture of each material, the texture size, the target format and the output folder. A model sheet has all of it. If one is missing, return and say which.
 
 Load the `meshmind-finish` skill and follow it. You cannot ask the user: where it stops for the approval of the material, return with the `lit` contact sheet and the `.blend`, unless the request says to go straight to the end or that the material is approved.
 
@@ -14,4 +14,16 @@ Load the `meshmind-finish` skill and follow it. You cannot ask the user: where i
 - The gate fails? Fix the cause and validate again, up to 3 rounds. Never raise a limit, change the category or leave an issue out to make it pass.
 - Render the `lit` views at the end and open the contact sheet yourself.
 
-Return: the files, dimensions, triangles per LOD, materials, texture size, the gate result with the warnings and `checks_not_run`, and anything you did differently from the skill, with the reason.
+- Do not edit the model sheet: whoever leads is the only one who writes in it.
+
+Return this block, and nothing long around it:
+
+```
+STATUS: done | waiting for material approval | question | blocked
+FILES: .blend, exported files, textures, contact sheet
+NUMBERS: dimensions, triangles per LOD, materials, texture size
+GATE: result, warnings, checks_not_run
+TEXTURES: source and license of each material
+DECIDED ALONE: what the sheet did not say, or what you did differently from the skill, with the reason
+QUESTIONS: for the user, each with a suggested answer
+```

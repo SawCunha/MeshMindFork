@@ -14,6 +14,7 @@ legs = add([_leg | move(x,y,0) for (x,y) in [(0.5,0.25),(-0.5,0.25),(0.5,-0.25),
 
 - Every named part is exported. A name that starts with `_` is a helper and stays out.
 - A **list** is not a part and is left out with a warning. Combine it with `add([...])` or `union([...])`.
+- Short names such as `rad` may be taken by the language: use `radius_top`, not `rad`.
 - `z0=0` rests a box on the ground. Colors in `mat` are linear, from 0 to 1.
 - Bevel the edges the light will touch. A perfectly sharp edge gives a realistic prop away.
 - Give materials to the parts here: Blender receives them. In the preview the color is only a hint, lighter in the `ISO` view and darker in the others. Judge it in the `lit` render.
@@ -24,5 +25,5 @@ legs = add([_leg | move(x,y,0) for (x,y) in [(0.5,0.25),(-0.5,0.25),(0.5,-0.25),
 
 - `FLOATING_SHELL` on four legs in one part is expected: they touch the top, not each other.
 - `PART_INTERSECTION` is normal between fixed parts that fit into each other. It is a defect between a part that moves and anything else.
-- `size=[...]` gives the measure of each part. Compare it with the brief.
+- `size=[...]` gives the measure of each part. Compare it with the model sheet.
 - `strict` failing means a hole or a self-intersection. Fix the script; turning `strict` off moves the problem to Blender.
