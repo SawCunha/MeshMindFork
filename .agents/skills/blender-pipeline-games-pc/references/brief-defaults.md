@@ -22,6 +22,8 @@ Fill in every line. "Ask" marks what changes the shape when the user left it ope
 | `character` | 8,000 to 30,000 | 3 | 2048, 4096 |
 | `boss` | 20,000 to 60,000 | 3 | 2048, 4096 |
 
+**Realistic, but simple?** The default is wood with grain and metal with brushing from a dense mesh, as in "Surface detail" of `shape-rounds.md`. Short on time, or nobody to ask: deliver flat color with good bevels, and say that the grain was left out.
+
 These are copies of the profile, for planning. `meshmind:profile_get` has the values in force.
 
 Below the minimum is a warning, not an error: a table made of five boxes does not need 1,000 triangles. Spend triangles on the silhouette and on rounded edges, never on flat faces.

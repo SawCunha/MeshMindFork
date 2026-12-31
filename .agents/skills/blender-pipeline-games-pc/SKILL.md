@@ -37,23 +37,31 @@ Stop here until the user approves. After 3 rounds without approval, go back to t
 
 Every tool reads `blend_in` and writes `blend_out`. Pass both, with the same path, to keep working on one file. Without `blend_out` nothing is saved; without `blend_in` the scene starts empty.
 
-1. `meshmind:sculta_prototype_to_blender`: brings every part, in place, with the pivot at the base. Moving parts (a door in its frame, a drawer): `scope: "parts"`.
-2. `meshmind:mesh_join` with the final name (`SM_CoffeeTable`). Parts joined share one atlas and one material. Leave out the parts that move and treat each as its own asset.
+1. `meshmind:sculta_prototype_to_blender` with `name` set to the final name (`SM_CoffeeTable`): brings every part, in place, joined into one object with the pivot at the base. One object means one atlas and one material.
+2. **Something moves** (a drawer, a door in its frame)? Follow "Moving parts" below instead of step 1.
 3. `meshmind:mesh_repair` with `triangulate: true`. It also welds what the import split at UV seams.
 4. Over the budget? `meshmind:mesh_retopo` with `target_tris`.
 5. Materials: Sculta brings its own. To change one, call `meshmind:material_assign_pbr` with the name it already has.
 6. `meshmind:uv_unwrap_and_pack` with the texture size and the `gutter` from the profile.
-7. `meshmind:bake_pbr_maps`. It covers all materials and connects the maps. Detail from a denser mesh goes in `high_object`.
+7. `meshmind:bake_pbr_maps`. It covers all materials and connects the maps. Wood grain, brushing and dents come from a denser mesh in `high_object`: "Surface detail" in `references/shape-rounds.md`.
 8. `meshmind:render_preview_views` in `lit` and in `culling_magenta`. Open both contact sheets.
 
 **Second stop:** show the `lit` sheet to the user before exporting, unless they asked to go straight to the end.
 
-9. `meshmind:mesh_generate_lods` last. The levels copy the UVs and the material, so LODs made earlier cannot share the texture.
+9. `meshmind:mesh_generate_lods` last. The levels copy the UVs and the material, so LODs made earlier cannot share the texture. Look at the farthest one with `meshmind:render_preview_views` and `lod: 2`: the outline has to hold.
+
+### Moving parts
+
+1. Import without `name` and with `scope: "parts"`.
+2. `meshmind:mesh_join` twice: the fixed parts into `SM_CoffeeTable`, the moving ones into `SM_CoffeeTable_Drawer`.
+3. `meshmind:asset_normalize_transforms` with `scope: "parts"`: each of the two gets its own pivot and stays in place.
+4. Unwrap both. Bake one at a time, the moving one with `isolate: true`, or it opens black from the shadow of the closed position.
+5. Export together, or one by one with `object_names`. In a hinge the pivot belongs on the axis, and these tools only put it at the base or at the center: say so.
 
 ## 5. Export and validate
 
 1. `meshmind:asset_export`. GLB carries LOD0 only, because glTF has no LOD switch; FBX carries every level, but not the ORM map, which goes beside it as a file. Meshes from outside need `license_id`.
-2. `meshmind:asset_validate` with `blend_in`, `category` and `glb_path`.
+2. `meshmind:asset_validate` with `blend_in`, `category` and `glb_path`. It reads GLB only: when the delivery is FBX, export a GLB from the same `.blend` too and validate that one.
 3. An error? Fix the cause, export and validate again, until it passes. Never change the category or a limit to make it pass. A warning is a decision: fix it or explain it.
 
 ## 6. Deliver

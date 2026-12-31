@@ -6,7 +6,7 @@ Correções da Fase 1, encontradas rodando o pipeline em Blender 5.2.6 de verdad
 
 **Pipeline**
 
-- **O Quality Gate não aprova mais o que não viu:** `.blend` inexistente é erro, cena vazia reprova (`MESH_MISSING`) e `metrics.checks_not_run` lista o que não foi conferido. Novos códigos: `UV_OUT_OF_BOUNDS`, `TEXTURE_MISSING`, `TEXTURE_RESOLUTION` e `GLTF_TEXTURES_MISSING`.
+- **O Quality Gate não aprova mais o que não viu:** `.blend` inexistente é erro, cena vazia reprova (`MESH_MISSING`) e `metrics.checks_not_run` lista o que não foi conferido. O gate também compara o GLB com o `.blend`. Novos códigos: `GLTF_SCENE_MISMATCH`, `GLTF_TEXTURES_MISSING`, `UV_OUT_OF_BOUNDS`, `UV_COLLAPSED`, `TEXEL_DENSITY_LOW`, `TEXTURE_MISSING` e `TEXTURE_RESOLUTION`.
 - **Normalizar não desmonta mais o conjunto:** `scope` escolhe entre `asset` (padrão), `parts` (cada peça com seu pivô) e `each` (o comportamento por peça). Malhas compartilhadas, comuns em GLB, funcionam.
 - **Bake com metal e com todos os materiais:** cor base e metálico saem certos, e as texturas são ligadas ao material. Antes o GLB saía sem imagem.
 - **Sculta com todas as peças** (`--scene`) e ferramenta nova `sculta_preview`, para aprovar a forma em segundos.
@@ -14,6 +14,8 @@ Correções da Fase 1, encontradas rodando o pipeline em Blender 5.2.6 de verdad
 - **LODs** com `_LOD0`, contados um por vez no orçamento, com o mesmo UV e material. O GLB leva só o LOD0.
 - **Modificadores:** BOOLEAN aceita o outro objeto pelo nome; opção desconhecida é erro.
 - **`gltf-validator` do npm roda de fato.** Peças com UV não são mais acusadas de soltas.
+- **Peças que se movem:** `isolate` no bake e `object_names` para exportar, validar e ver uma peça só.
+- **Malha que já tem textura** pode ganhar UV novo: a cor antiga é transferida no bake.
 - **Shape keys** preservadas também no FBX, que não leva mais câmera nem luz.
 - **Proveniência:** malha externa só é `commercial_safe` com `license_id`; versões do MeshMind e do Blender corretas.
 - **Prévias** com três luzes e uma folha com todas as vistas.
@@ -35,7 +37,7 @@ Correções da Fase 1, encontradas rodando o pipeline em Blender 5.2.6 de verdad
 - `--conferir` confere os arquivos e sai com 1 se faltar algo. O download é conferido com `SHA256SUMS`.
 - `install.ps1` sem BOM e sem parar em avisos do `uv`.
 
-**Mudanças de comportamento:** `asset_validate` exige `blend_in` ou `scene_data`; `asset_normalize_transforms` trata a cena como um conjunto; `uv_unwrap_and_pack` recusa cena que já tem LODs; o bake troca os materiais da peça pelo assado (`link_textures: false` mantém os antigos).
+**Mudanças de comportamento:** `asset_validate` exige `blend_in` ou `scene_data`; `asset_normalize_transforms` trata a cena como um conjunto; `uv_unwrap_and_pack` recusa cena que já tem LODs; o bake troca os materiais da peça pelo assado (`link_textures: false` mantém os antigos); `cage_extrusion` passou de 5 cm fixos para 0,5% do tamanho da peça.
 
 ## 0.2.0
 

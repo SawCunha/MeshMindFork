@@ -32,6 +32,7 @@ class GltfInspection:
     texture_count: int = 0
     image_count: int = 0
     node_count: int = 0
+    triangles_by_node: dict[str, int] = field(default_factory=dict)
     validator_available: bool = False
     validator_errors: int = 0
     validator_warnings: int = 0
@@ -49,6 +50,7 @@ class GltfInspection:
             "texture_count": self.texture_count,
             "image_count": self.image_count,
             "node_count": self.node_count,
+            "triangles_by_node": self.triangles_by_node,
             "validator_available": self.validator_available,
             "validator_errors": self.validator_errors,
             "validator_warnings": self.validator_warnings,
@@ -140,6 +142,23 @@ def run_gltf_validator(path: Path, timeout_seconds: int = 60) -> dict[str, Any] 
         return None
 
 
+def _triangles_by_node(doc: dict[str, Any]) -> dict[str, int]:
+    accessors = doc.get("accessors", [])
+    result: dict[str, int] = {}
+    for index, node in enumerate(doc.get("nodes", [])):
+        if "mesh" not in node:
+            continue
+        total = 0
+        for prim in doc["meshes"][node["mesh"]].get("primitives", []):
+            if prim.get("mode", 4) != 4:
+                continue
+            source = prim.get("indices", prim.get("attributes", {}).get("POSITION"))
+            total += accessors[source]["count"] // 3 if source is not None else 0
+        name = str(node.get("name", f"node_{index}"))
+        result[name] = result.get(name, 0) + total
+    return result
+
+
 def inspect_glb(path: Path, *, run_validator: bool = True) -> GltfInspection:
     path = Path(path)
     version, total_bytes, doc = read_glb_json(path)
@@ -154,6 +173,7 @@ def inspect_glb(path: Path, *, run_validator: bool = True) -> GltfInspection:
         texture_count=len(doc.get("textures", [])),
         image_count=len(doc.get("images", [])),
         node_count=len(doc.get("nodes", [])),
+        triangles_by_node=_triangles_by_node(doc),
     )
     if run_validator:
         report = run_gltf_validator(path)

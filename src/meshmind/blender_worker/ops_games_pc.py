@@ -25,6 +25,7 @@ from mathutils import Matrix, Vector  # type: ignore[import-not-found]
 LOD_SUFFIX_RE = re.compile(r"_LOD(\d+)$")
 COLLISION_PREFIXES = ("UCX_", "UBX_", "USP_", "UCP_")
 SOURCES_PROP = "meshmind_sources"
+SOURCE_UV = "UVMap_Source"
 
 
 def _lod_level(name: str) -> int:
@@ -72,6 +73,22 @@ def _get_mesh_objects(names: list[str] | None = None) -> list[Any]:
     if names:
         return [_get_object(n) for n in names]
     return [obj for obj in bpy.data.objects if obj.type == "MESH"]
+
+
+def _asset_name(name: str) -> str:
+    """Name of the asset a mesh belongs to: `UCX_SM_Door_01` and `SM_Door_LOD1` give `SM_Door`."""
+    if _is_collision(name):
+        name = re.sub(r"_\d+$", "", name.split("_", 1)[1])
+    return re.sub(r"_(high|hp)$", "", LOD_SUFFIX_RE.sub("", name), flags=re.I)
+
+
+def _get_asset_meshes(names: list[str] | None) -> list[Any]:
+    """Meshes of the named assets, with their LODs and collision; every mesh without names."""
+    meshes = _get_mesh_objects()
+    if not names:
+        return meshes
+    wanted = {_asset_name(_get_object(n).name) for n in names}
+    return [o for o in meshes if _asset_name(o.name) in wanted]
 
 
 def _mesh_geometry_hash(obj: Any) -> str:
@@ -211,15 +228,20 @@ def _material_images(mat: Any) -> list[dict[str, Any]]:
 def op_scene_inspect(params: dict[str, Any]) -> dict[str, Any]:
     _load_or_reset_blend(params.get("blend_in"))
     items = []
+    chosen = {o.name for o in _get_asset_meshes(params.get("object_names"))}
     for obj in bpy.data.objects:
+        if params.get("object_names") and obj.name not in chosen:
+            continue
         # Imported GLB nodes store quaternions: read the matrix, whatever the rotation mode.
-        rotation = obj.matrix_basis.to_euler()
+        # And read it in world space: a scaled parent also reaches the engine.
+        _, quaternion, scale = obj.matrix_world.decompose()
+        rotation = quaternion.to_euler()
         entry: dict[str, Any] = {
             "name": obj.name,
             "type": obj.type,
             "location": [round(float(x), 5) for x in obj.location],
             "rotation_euler": [round(float(x), 5) for x in rotation],
-            "scale": [round(float(x), 5) for x in obj.scale],
+            "scale": [round(float(x), 5) for x in scale],
             "materials": [m.name for m in obj.data.materials if m] if obj.type == "MESH" else [],
         }
         if obj.type == "MESH":
@@ -300,10 +322,23 @@ def _normalize_objects(objects: list[Any], pivot: str, scope: str) -> dict[str, 
             warnings.append(f"Skipped '{obj.name}': it is deformed by an armature.")
         else:
             ready.append(obj)
+        moving = [m.type for m in obj.modifiers if m.type in {"MIRROR", "ARRAY", "CURVE", "LATTICE"}]
+        if moving:
+            warnings.append(
+                f"'{obj.name}' has {', '.join(moving)} not applied, and it depends on the pivot: "
+                "apply it before normalizing and compare the dimensions."
+            )
 
     bpy.context.view_layer.update()
     parents = set()
     worlds = {obj.name: obj.matrix_world.copy() for obj in ready}
+    # Sockets, lights and unlisted meshes attached to a part follow it.
+    followers = [
+        (child, obj, child.matrix_world.copy())
+        for obj in ready
+        for child in obj.children
+        if child not in ready
+    ]
     for obj in ready:
         parent = obj.parent
         while parent is not None:
@@ -323,11 +358,16 @@ def _normalize_objects(objects: list[Any], pivot: str, scope: str) -> dict[str, 
 
     solid = [o for o in ready if not _is_collision(o.name)] or ready
     shared = _pivot_point(solid, pivot)
+    shifts = {}
     for obj in ready:
         own = shared if scope == "asset" else _pivot_point([obj], pivot)
         obj.data.transform(Matrix.Translation(-own), shape_keys=True)
         obj.location = own - shared if scope == "parts" else Vector((0.0, 0.0, 0.0))
         obj.data.update()
+        shifts[obj.name] = own if scope == "each" else shared
+    bpy.context.view_layer.update()
+    for child, obj, world in followers:
+        child.matrix_world = Matrix.Translation(-shifts[obj.name]) @ world
 
     # glTF group nodes that only held these parts would be exported as empty nodes.
     for name in sorted(parents):
@@ -346,7 +386,10 @@ def op_scene_import_mesh(params: dict[str, Any]) -> dict[str, Any]:
     suffix = src.suffix.lower()
     before = set(bpy.data.objects.keys())
     if suffix in {".glb", ".gltf"}:
-        bpy.ops.import_scene.gltf(filepath=str(src))
+        # The importer would add an icosphere mesh to draw the bones with.
+        options = bpy.ops.import_scene.gltf.get_rna_type().properties
+        extra = {"disable_bone_shape": True} if "disable_bone_shape" in options else {}
+        bpy.ops.import_scene.gltf(filepath=str(src), **extra)
     elif suffix == ".obj":
         bpy.ops.wm.obj_import(filepath=str(src))
     elif suffix == ".fbx":
@@ -363,6 +406,8 @@ def op_scene_import_mesh(params: dict[str, Any]) -> dict[str, Any]:
     if not meshes:
         raise ValueError(f"No mesh found in {src}")
     source = {"kind": str(params.get("source_kind", "external")), "file": src.name}
+    if params.get("script_sha256"):
+        source["script_sha256"] = str(params["script_sha256"])
     for obj in meshes:
         _set_sources(obj, [source])
     names = [o.name for o in imported]
@@ -373,6 +418,8 @@ def op_scene_import_mesh(params: dict[str, Any]) -> dict[str, Any]:
             str(params.get("pivot", "bottom_center")).lower(),
             str(params.get("scope", "asset")).lower(),
         )["warnings"]
+    if params.get("name"):
+        names = [_join([o for o in meshes], str(params["name"]))["object_name"]]
     _save_blend(params.get("blend_out"))
     return {
         "imported_objects": [n for n in names if n in bpy.data.objects],
@@ -423,6 +470,8 @@ def op_mesh_create_primitive(params: dict[str, Any]) -> dict[str, Any]:
         if len(want) != 3 or any(x < 0 for x in want):
             raise ValueError("dimensions must be [x, y, z] in meters.")
         have = np.ptp(_world_vertices(obj), axis=0)
+        if any(w > 0 and h <= 1e-9 for w, h in zip(want, have)):
+            raise ValueError("A plane has no thickness: use 0 for z, or a cube.")
         scale = [w / h if h > 1e-9 else 1.0 for w, h in zip(want, have)]
         if min(scale) <= 0:
             raise ValueError("dimensions must be greater than zero.")
@@ -477,6 +526,8 @@ def op_mesh_apply_modifier(params: dict[str, Any]) -> dict[str, Any]:
         _make_single_user(obj)
         _ensure_single_selection(obj)
         bpy.ops.object.modifier_apply(modifier=mod.name)
+        # What was cut in or added keeps its origin on record.
+        _set_sources(obj, [s for o in (obj, *pointed) if o.type == "MESH" for s in _get_sources(o)])
         # The cutter did its job: left in the scene it would be exported as a visible part.
         if mod_type == "BOOLEAN" and params.get("remove_operand", True):
             for other in pointed:
@@ -559,15 +610,36 @@ def op_mesh_join(params: dict[str, Any]) -> dict[str, Any]:
     ]
     if not objects:
         raise ValueError("No mesh objects to join.")
+    result = _join(objects, str(params["name"]))
+    _save_blend(params.get("blend_out"))
+    return result
+
+
+def _join(objects: list[Any], name: str) -> dict[str, Any]:
     if any(o.find_armature() for o in objects):
         raise ValueError("mesh_join does not support meshes deformed by an armature.")
     if any(o.data.shape_keys for o in objects) and len(objects) > 1:
         raise ValueError("mesh_join would drop shape keys: join before creating them.")
     sources = [item for o in objects for item in _get_sources(o)]
     joined = [o.name for o in objects]
+    clash = bpy.data.objects.get(name)
+    if clash is not None and clash not in objects:
+        raise ValueError(f"Object '{name}' already exists.")
+    warnings = []
+    bpy.context.view_layer.update()
+    followers = [
+        (c, c.matrix_world.copy()) for o in objects for c in o.children if c not in objects
+    ]
+    without_uv = [o.name for o in objects if not o.data.uv_layers]
+    if without_uv and len(without_uv) < len(objects):
+        warnings.append(f"No UV on {', '.join(without_uv)}: unwrap the joined object.")
     bpy.ops.object.select_all(action="DESELECT")
     for obj in objects:
         _make_single_user(obj)
+        # Layers merge by name: the ones in use have to share it, or half the object loses its UV.
+        layers = obj.data.uv_layers
+        if layers and "UVMap" not in layers:
+            layers.active.name = "UVMap"
         obj.hide_set(False)
         obj.select_set(True)
         bpy.context.view_layer.objects.active = obj
@@ -577,17 +649,16 @@ def op_mesh_join(params: dict[str, Any]) -> dict[str, Any]:
     if len(objects) > 1:
         bpy.ops.object.join()
     result = bpy.context.view_layer.objects.active
-    name = str(params["name"])
-    clash = bpy.data.objects.get(name)
-    if clash is not None and clash != result:
-        raise ValueError(f"Object '{name}' already exists.")
     result.name = name
     result.data.name = f"{name}_Mesh"
     _set_sources(result, sources)
-    _save_blend(params.get("blend_out"))
+    for child, world in followers:
+        child.parent = result
+        child.matrix_world = world
     return {
         "object_name": result.name,
         "joined_objects": joined,
+        "warnings": warnings,
         "materials": [m.name for m in result.data.materials if m],
     }
 
@@ -656,6 +727,8 @@ def op_mesh_generate_lods(params: dict[str, Any]) -> dict[str, Any]:
     obj = _get_object(params["object_name"])
     ratios = [float(r) for r in params.get("ratios", [1.0, 0.5, 0.25])]
     base = LOD_SUFFIX_RE.sub("", obj.name)
+    if _lod_level(obj.name):
+        obj = _get_object(f"{base}_LOD0")
     warnings = []
     if not obj.data.uv_layers:
         warnings.append(
@@ -687,6 +760,36 @@ def op_mesh_generate_lods(params: dict[str, Any]) -> dict[str, Any]:
     return {"lods": created, "warnings": warnings}
 
 
+def _keep_source_uv(obj: Any) -> None:
+    """Move the current UVs to their own layer and make the textures read from it.
+
+    A new layout over textures made for the old one would scramble their colors.
+    """
+    layers = obj.data.uv_layers
+    source = next((x for x in layers if x.active_render), layers.active)
+    old_name = source.name
+    source.name = SOURCE_UV
+    layers.active = source
+    layers.new(name="UVMap", do_init=True)
+    for slot, mat in enumerate(obj.data.materials):
+        if not _material_images(mat):
+            continue
+        if mat.users > 1:
+            mat = mat.copy()
+            obj.data.materials[slot] = mat
+        nt = mat.node_tree
+        uv_node = nt.nodes.new("ShaderNodeUVMap")
+        uv_node.uv_map = SOURCE_UV
+        for node in list(nt.nodes):
+            if node.type == "TEX_IMAGE" and not node.inputs["Vector"].is_linked:
+                nt.links.new(uv_node.outputs["UV"], node.inputs["Vector"])
+            elif node.type == "TEX_COORD":
+                for link in list(node.outputs["UV"].links):
+                    nt.links.new(uv_node.outputs["UV"], link.to_socket)
+            elif node.type in {"UVMAP", "NORMAL_MAP"} and node.uv_map in {"", old_name}:
+                node.uv_map = SOURCE_UV
+
+
 def op_uv_unwrap_and_pack(params: dict[str, Any]) -> dict[str, Any]:
     _load_or_reset_blend(params.get("blend_in"))
     names = params.get("object_names")
@@ -704,9 +807,16 @@ def op_uv_unwrap_and_pack(params: dict[str, Any]) -> dict[str, Any]:
     # of the gutter; FRACTION is exact, but many times slower. The 5% covers the final rescale.
     island_margin = gutter_px / max(1, resolution) / 2 * 1.05
     unwrapped = []
+    warnings: list[str] = []
     for obj in objects:
         _make_single_user(obj)
         layers = obj.data.uv_layers
+        if layers and SOURCE_UV not in layers and any(map(_material_images, obj.data.materials)):
+            _keep_source_uv(obj)
+            warnings.append(
+                f"'{obj.name}' already has textures. They keep their old layout, in {SOURCE_UV}, "
+                "until bake_pbr_maps transfers them to the new one."
+            )
         if not layers:
             layers.new(name="UVMap")
         elif "UVMap" not in layers:
@@ -722,13 +832,28 @@ def op_uv_unwrap_and_pack(params: dict[str, Any]) -> dict[str, Any]:
         bpy.ops.object.mode_set(mode="OBJECT")
         unwrapped.append(obj.name)
     _save_blend(params.get("blend_out"))
-    return {"unwrapped_objects": unwrapped, "island_margin": round(island_margin, 6)}
+    return {
+        "unwrapped_objects": unwrapped,
+        "island_margin": round(island_margin, 6),
+        "warnings": warnings,
+    }
 
 
 def _principled(mat: Any) -> Any | None:
     if mat is None or mat.node_tree is None:
         return None
     return next((n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
+
+
+def _unbaked_inputs(mat: Any) -> list[str]:
+    """Principled inputs in use that have no map among BC, N and ORM."""
+    bsdf = _principled(mat)
+    neutral = {"Alpha": 1.0, "Transmission Weight": 0.0, "Emission Strength": 0.0, "Coat Weight": 0.0}
+    return [
+        name
+        for name, value in neutral.items()
+        if bsdf.inputs[name].is_linked or abs(bsdf.inputs[name].default_value - value) > 1e-4
+    ]
 
 
 def _object_materials(obj: Any) -> list[Any]:
@@ -854,17 +979,21 @@ def op_bake_pbr_maps(params: dict[str, Any]) -> dict[str, Any]:
     scene.cycles.device = "CPU"
     bake = scene.render.bake
     bake.use_selected_to_active = high_obj is not None
-    bake.cage_extrusion = float(params.get("cage_extrusion", 0.05))
+    # Half a percent of the size: more than that reaches the neighboring part.
+    extrusion = float(params.get("cage_extrusion") or low_obj.dimensions.length * 0.005)
+    bake.cage_extrusion = extrusion
     bake.margin = int(params.get("edge_padding_px", max(4, res // 128)))
     if hasattr(bake, "margin_type"):
         bake.margin_type = str(params.get("margin_type", "ADJACENT_FACES"))
 
+    # A part that moves must not carry the shadow of the closed position.
+    isolate = bool(params.get("isolate", False))
     # Copies that sit on top of the object would darken its ambient occlusion.
     hidden = {}
     for obj in _get_mesh_objects():
         if obj in (low_obj, high_obj):
             continue
-        if _lod_level(obj.name) or _is_helper(obj.name):
+        if isolate or _lod_level(obj.name) or _is_helper(obj.name):
             hidden[obj.name] = obj.hide_render
             obj.hide_render = True
 
@@ -873,6 +1002,10 @@ def op_bake_pbr_maps(params: dict[str, Any]) -> dict[str, Any]:
     for mat in sources:
         if _principled(mat) is None:
             warnings.append(f"Material '{mat.name}' has no Principled BSDF: color and metallic bake black.")
+            continue
+        lost = _unbaked_inputs(mat)
+        if lost and params.get("link_textures", True):
+            warnings.append(f"Material '{mat.name}' uses {', '.join(lost)}, which this bake does not transfer.")
 
     outputs: dict[str, str] = {}
     # (key, Cycles pass, Principled input to emit, color space, file suffix, samples)
@@ -918,6 +1051,12 @@ def op_bake_pbr_maps(params: dict[str, Any]) -> dict[str, Any]:
             nt.nodes.remove(tex_node)
         bpy.data.images.remove(img)
 
+    ao = _load_channel(Path(outputs["ao"]), res)
+    if float(np.mean(ao[ao > 0.02] if (ao > 0.02).any() else ao)) < 0.25 or float(np.mean(ao < 0.02)) > 0.7:
+        warnings.append(
+            "Ambient occlusion is almost black: something covers the object. "
+            "For a part that opens, bake again with isolate: true."
+        )
     outputs["orm"] = str(
         _pack_orm_images(
             ao_path=Path(outputs["ao"]),
@@ -934,12 +1073,18 @@ def op_bake_pbr_maps(params: dict[str, Any]) -> dict[str, Any]:
     if params.get("link_textures", True):
         name = str(params.get("material_name", f"M_{base_name.removeprefix('SM_')}"))
         material = _build_baked_material(low_obj, name, outputs).name
+        if high_obj:
+            _set_sources(low_obj, [*_get_sources(low_obj), *_get_sources(high_obj)])
+        old_uv = low_obj.data.uv_layers.get(SOURCE_UV)
+        if old_uv is not None:
+            low_obj.data.uv_layers.remove(old_uv)
         if any(_lod_level(n) for n in hidden):
             warnings.append("LODs were created before this bake: run mesh_generate_lods again.")
     _save_blend(params.get("blend_out"))
     return {
         "baked_maps": outputs,
         "resolution": res,
+        "cage_extrusion": round(extrusion, 5),
         "material_name": material,
         "warnings": warnings,
     }
@@ -1049,14 +1194,15 @@ def op_render_preview_views(params: dict[str, Any]) -> dict[str, Any]:
         scene.view_settings.view_transform = "Standard" if mode in {"normals", "culling_magenta"} else "AgX"
 
     # Only LOD0 is on screen at a time in the game: hide what would be drawn on top of it.
+    lod = int(params.get("lod", 0))
+    chosen = {o.name for o in _get_asset_meshes(params.get("object_names"))}
     meshes = []
     for obj in _get_mesh_objects():
-        if _lod_level(obj.name) or _is_helper(obj.name):
-            obj.hide_render = True
-        else:
+        obj.hide_render = obj.name not in chosen or _lod_level(obj.name) != lod or _is_helper(obj.name)
+        if not obj.hide_render:
             meshes.append(obj)
     if not meshes:
-        raise ValueError("The scene has no mesh to render.")
+        raise ValueError(f"The scene has no mesh to render at LOD{lod}.")
     target, radius = _scene_bounds(meshes)
     distance = float(params.get("distance", radius * 2.7))
 
@@ -1132,7 +1278,11 @@ def op_asset_export(params: dict[str, Any]) -> dict[str, Any]:
     warnings: list[str] = []
 
     # Collision meshes belong in the file; a high-poly bake source does not.
-    meshes = [o for o in _get_mesh_objects() if _is_collision(o.name) or not _is_helper(o.name)]
+    meshes = [
+        o
+        for o in _get_asset_meshes(params.get("object_names"))
+        if _is_collision(o.name) or not _is_helper(o.name)
+    ]
     if not meshes:
         raise ValueError("The scene has no mesh to export.")
     extra = [o for o in meshes if _lod_level(o.name)]

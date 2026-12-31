@@ -13,6 +13,9 @@ from typing import Any
 from meshmind.schemas import ValidationIssue
 
 
+COLLISION_PREFIXES = ("UCX_", "UBX_", "USP_", "UCP_")
+
+
 @dataclass
 class ComponentInfo:
     index: int
@@ -53,9 +56,16 @@ def _load_trimesh_merged(path: Path) -> tuple[Any, Any]:
     """Load a mesh or scene with `trimesh` and return (trimesh_module, Trimesh)."""
     import trimesh  # type: ignore[import-not-found]
 
-    loaded = trimesh.load(str(path), force="mesh")
+    loaded = trimesh.load(str(path))
     if isinstance(loaded, trimesh.Scene):
-        geoms = [g for g in loaded.geometry.values() if isinstance(g, trimesh.Trimesh)]
+        geoms = []
+        for node in loaded.graph.nodes_geometry:
+            # A collision hull around the asset would connect every loose piece to it.
+            if str(node).startswith(COLLISION_PREFIXES):
+                continue
+            matrix, name = loaded.graph[node]
+            if isinstance(loaded.geometry[name], trimesh.Trimesh):
+                geoms.append(loaded.geometry[name].copy().apply_transform(matrix))
         if not geoms:
             raise ValueError(f"No mesh geometry found in {path}")
         mesh = trimesh.util.concatenate(geoms)

@@ -15,6 +15,11 @@ Checked in the Unity 6 manual in December 2026. Names of options may change betw
 - Names end in `_LOD0`, `_LOD1`, ... with 0 as the most detailed. Unity creates the LOD Group on import, with up to 8 levels.
 - Adjust the change distances in the LOD Group with the camera of the game. The default is only a start.
 
+**Moving parts** (a drawer, a door)
+
+- Each part is its own object with its own `_LODn` set. Export one FBX per part with `object_names`, so each gets its own LOD Group.
+- In Unity, put the parts under one empty parent and animate the root of the part, not its LODs.
+
 **Rig tab**: see `characters.md`. A static prop uses Animation Type: None.
 
 **Materials tab**

@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from meshmind.geometry_qa import evaluate_advanced_geometry_issues
+from meshmind.geometry_qa import COLLISION_PREFIXES, evaluate_advanced_geometry_issues
 from meshmind.gltf_check import GltfFormatError, inspect_glb
 from meshmind.profiles import Profile, load_profile
 from meshmind.schemas import QualityReport, ValidationIssue
@@ -80,6 +80,16 @@ def _validate_uv_bounds(obj: dict[str, Any], profile: Profile) -> list[Validatio
     low, high = obj.get("uv_min"), obj.get("uv_max")
     if low is None or high is None:
         return []
+    if obj.get("uv_area", 1.0) <= 1e-9:
+        return [
+            ValidationIssue(
+                code="UV_COLLAPSED",
+                layer="uv",
+                severity="error",
+                object_name=str(obj.get("name")),
+                message=f"The UVs of '{obj.get('name')}' have no area: run uv_unwrap_and_pack.",
+            )
+        ]
     lower = float(profile.uv.get("bounds_min", 0.0)) - UV_TOLERANCE
     upper = float(profile.uv.get("bounds_max", 1.0)) + UV_TOLERANCE
     if min(low) >= lower and max(high) <= upper:
@@ -91,6 +101,30 @@ def _validate_uv_bounds(obj: dict[str, Any], profile: Profile) -> list[Validatio
             severity="error",
             object_name=str(obj.get("name")),
             message=f"Object '{obj.get('name')}' has UVs outside 0-1 (min {low}, max {high}).",
+        )
+    ]
+
+
+def _compare_with_file(meshes: list[dict[str, Any]], in_file: dict[str, int]) -> list[ValidationIssue]:
+    """The scene and the file must hold the same asset, or the checks above are about another one."""
+    in_file = {k: v for k, v in in_file.items() if not k.startswith(COLLISION_PREFIXES)}
+    if not meshes or not in_file:
+        return []
+    scene = {str(o.get("name")): int(o.get("triangles", 0)) for o in meshes}
+    expected = {k: v for k, v in scene.items() if k in in_file or not LOD_SUFFIX_RE.search(k) or k.endswith("_LOD0")}
+    if expected == in_file:
+        return []
+    differ = sorted(k for k in {*expected, *in_file} if expected.get(k) != in_file.get(k))
+    detail = ", ".join(f"{k}: {expected.get(k, 'absent')} in the scene, {in_file.get(k, 'absent')} in the file" for k in differ[:4])
+    return [
+        ValidationIssue(
+            code="GLTF_SCENE_MISMATCH",
+            layer="format",
+            severity="error",
+            message=(
+                f"The GLB does not match the .blend in triangles ({detail}). Export again; if it "
+                "stays, apply the modifiers, or pass object_names to validate part of the scene."
+            ),
         )
     ]
 
@@ -161,8 +195,7 @@ def validate_scene_report(
     issues: list[ValidationIssue] = []
 
     meshes = [o for o in scene_data.get("objects", []) if o.get("type") == "MESH"]
-    collision_prefix = str(active_profile.naming.get("prefixes", {}).get("collision", "UCX_"))
-    colliders = [o for o in meshes if str(o.get("name", "")).startswith(collision_prefix)]
+    colliders = [o for o in meshes if str(o.get("name", "")).startswith(COLLISION_PREFIXES)]
     # High-poly bake sources stay in the .blend and are never exported.
     meshes = [
         o
@@ -353,6 +386,7 @@ def validate_scene_report(
             metrics["glb"] = glb.to_dict()
             if not glb.validator_available:
                 checks_not_run.append("gltf_validator")
+            issues.extend(_compare_with_file(meshes, glb.triangles_by_node))
             has_images = any(imgs for o in meshes for imgs in (o.get("material_images") or {}).values())
             if has_images and glb.image_count == 0:
                 issues.append(
@@ -414,6 +448,21 @@ def validate_scene_report(
         checks_not_run.append("texel_density")
     else:
         metrics["texel_density_px_per_cm"] = density
+        lowest = float(active_profile.uv.get("texel_density_px_per_cm", {}).get("background", 0.0))
+        for name, value in density.items():
+            if value < lowest:
+                issues.append(
+                    ValidationIssue(
+                        code="TEXEL_DENSITY_LOW",
+                        layer="uv",
+                        severity="warning",
+                        object_name=name,
+                        message=(
+                            f"'{name}' has {value} px/cm, below the {lowest} of a background object. "
+                            "Use a larger texture, or remove faces that are never seen."
+                        ),
+                    )
+                )
     # Named, so that "passed" is never read as "everything was checked".
     metrics["checks_not_run"] = checks_not_run
 

@@ -215,6 +215,104 @@ class TestGateIsHonest(PipelineCase):
             self.assertFalse(any("free for commercial" in n for n in record["notes"]))
 
 
+class TestAttachedAndMixedMeshes(PipelineCase):
+    """Cases that a review of 0.3.0 broke before the release."""
+
+    def python(self, code: str) -> None:
+        """Prepare a scene the typed tools cannot build."""
+        from meshmind.blender_bridge import BlenderBridge
+        from meshmind.security import ExecutionPolicy
+
+        args = {"code": code, "blend_out": self.blend, "blend_in": self.blend if self.started else None}
+        result = BlenderBridge(policy=ExecutionPolicy(True)).run("blender_exec_python", args)
+        self.assertTrue(result.ok, result.error)
+        self.started = True
+
+    def test_socket_follows_the_part(self) -> None:
+        self.box("SM_A", [2, 2, 2], [5, 0, 0])
+        self.python(
+            "a = bpy.data.objects['SM_A']; e = bpy.data.objects.new('Socket', None)\n"
+            "bpy.context.collection.objects.link(e); e.parent = a; e.location = (2, 0, 0)"
+        )
+        self.call("asset_normalize_transforms")
+        self.assertEqual(self.objects()["Socket"]["location"], [2.0, 0.0, 1.0])
+
+    def test_boolean_keeps_the_origin_of_both_meshes(self) -> None:
+        obj = self.dir / "web.obj"
+        obj.write_text("v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\nf 1 3 2\nf 1 2 4\nf 2 3 4\nf 3 1 4\n")
+        self.box("SM_A", [1, 1, 1], [0, 0, 0])
+        self.call("scene_import_mesh", path=str(obj), name="SM_Web")
+        self.call("mesh_apply_modifier", object_name="SM_A", modifier_type="BOOLEAN", settings={"object": "SM_Web", "operation": "UNION"})
+        self.assertEqual(self.objects()["SM_A"]["sources"], [{"file": "web.obj", "kind": "external"}])
+
+    def test_rigged_glb_with_collision_round_trips(self) -> None:
+        self.box("SK_A", [1, 1, 1], [0, 0, 0])
+        self.box("UCX_SK_A", [1, 1, 1], [0, 0, 0])
+        self.python(
+            "arm = bpy.data.objects.new('Rig', bpy.data.armatures.new('Rig')); bpy.context.collection.objects.link(arm)\n"
+            "bpy.context.view_layer.objects.active = arm; bpy.ops.object.mode_set(mode='EDIT')\n"
+            "b = arm.data.edit_bones.new('root'); b.tail = (0, 0, 1); bpy.ops.object.mode_set(mode='OBJECT')\n"
+            "o = bpy.data.objects['SK_A']; o.parent = arm; o.modifiers.new('A', 'ARMATURE').object = arm\n"
+            "o.vertex_groups.new(name='root').add(range(len(o.data.vertices)), 1.0, 'ADD')"
+        )
+        out = self.call("asset_export", output_path=str(self.dir / "r.glb"))
+        self.assertEqual(out["roundtrip"]["mesh_count"], 2)
+
+    def test_gate_compares_the_file_with_the_scene(self) -> None:
+        self.box("SM_A", [1, 1, 1], [0, 0, 0])
+        self.python("bpy.data.objects['SM_A'].modifiers.new('s', 'SUBSURF').levels = 3")
+        glb = str(self.dir / "a.glb")
+        self.call("asset_export", output_path=glb)
+        codes = {i["code"] for i in self.call("asset_validate", glb_path=glb)["issues"]}
+        self.assertIn("GLTF_SCENE_MISMATCH", codes)
+
+    def test_one_asset_of_a_scene(self) -> None:
+        for name, x in (("SM_Door", 0), ("UCX_SM_Door_01", 0), ("SM_Frame", 2)):
+            self.box(name, [1, 1, 1], [x, 0, 0])
+        self.call("mesh_generate_lods", object_name="SM_Door", ratios=[1, 0.9])
+        glb = str(self.dir / "door.glb")
+        out = self.call("asset_export", output_path=glb, object_names=["SM_Door"])
+        self.assertEqual(out["exported_meshes"], ["SM_Door_LOD0", "UCX_SM_Door_01"])
+        report = self.call("asset_validate", glb_path=glb, object_names=["SM_Door"])
+        self.assertNotIn("GLTF_SCENE_MISMATCH", {i["code"] for i in report["issues"]})
+
+    def test_existing_texture_survives_a_new_layout(self) -> None:
+        """Left half red, right half blue: every face keeps its color after unwrap and bake."""
+        self.box("SM_A", [1, 1, 1], [0, 0, 0])
+        self.python(
+            "import numpy as np\n"
+            "img = bpy.data.images.new('T_A', 64, 64); px = np.ones((64, 64, 4), np.float32); px[..., 1] = 0\n"
+            "px[:, 32:, 0] = 0; px[:, :32, 2] = 0; img.pixels.foreach_set(px.ravel()); img.pack()\n"
+            "o = bpy.data.objects['SM_A']; m = bpy.data.materials.new('M_A'); o.data.materials.append(m)\n"
+            "t = m.node_tree.nodes.new('ShaderNodeTexImage'); t.image = img\n"
+            "m.node_tree.links.new(t.outputs[0], next(n for n in m.node_tree.nodes if n.type == 'BSDF_PRINCIPLED').inputs['Base Color'])\n"
+            "uv = o.data.uv_layers.active\n"
+            "for p in o.data.polygons:\n"
+            "    u = 0.25 if p.index % 2 else 0.75\n"
+            "    for i, c in zip(p.loop_indices, ((-1, -1), (1, -1), (1, 1), (-1, 1))): uv.uv[i].vector = (u + c[0] * .1, .5 + c[1] * .1)"
+        )
+        unwrapped = self.call("uv_unwrap_and_pack", texture_resolution=64, gutter_px=4)
+        self.assertIn("already has textures", unwrapped["warnings"][0])
+        baked = self.call("bake_pbr_maps", low_object="SM_A", output_dir=str(self.dir), resolution=64, samples=1)
+        self.python(
+            "o = bpy.data.objects['SM_A']; uv = o.data.uv_layers.active; img = next(n.image for n in o.data.materials[0].node_tree.nodes if n.type == 'TEX_IMAGE' and n.image.name.endswith('_BC.png'))\n"
+            "assert [x.name for x in o.data.uv_layers] == ['UVMap'], list(o.data.uv_layers)\n"
+            "for p in o.data.polygons:\n"
+            "    c = sum((uv.uv[i].vector for i in p.loop_indices), uv.uv[0].vector * 0) / 4\n"
+            "    x, y = int(c.x * 64), int(c.y * 64); px = img.pixels[(y * 64 + x) * 4 : (y * 64 + x) * 4 + 3]\n"
+            "    assert (px[0] > px[2]) == bool(p.index % 2), (p.index, px)"
+        )
+        self.assertEqual(baked["warnings"], [])
+
+    def test_closed_part_is_baked_alone(self) -> None:
+        self.box("SM_Drawer", [0.5, 0.5, 0.5], [0, 0, 0])
+        self.box("SM_Case", [0.52, 0.52, 0.52], [0, 0, 0])
+        self.call("uv_unwrap_and_pack")
+        args = {"low_object": "SM_Drawer", "output_dir": str(self.dir), "resolution": 32, "samples": 1, "blend_out": str(self.dir / "x.blend")}
+        self.assertIn("almost black", self.call("bake_pbr_maps", **args)["warnings"][0])
+        self.assertEqual(self.call("bake_pbr_maps", isolate=True, **args)["warnings"], [])
+
+
 class TestTextures(PipelineCase):
     def test_two_material_table_from_parts_to_glb(self) -> None:
         wood, metal = (0.8, 0.4, 0.2), (0.5, 0.5, 0.6)

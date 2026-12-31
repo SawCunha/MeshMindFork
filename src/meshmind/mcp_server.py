@@ -33,6 +33,11 @@ SCENE_EDITS = {
     "bake_pbr_maps",
 }
 
+ASSETS_SCHEMA = {
+    "type": "array",
+    "items": {"type": "string"},
+    "description": "Only these assets, each with its LODs and collision. Default: the whole scene.",
+}
 PIVOT_SCHEMA = {
     "type": "string",
     "enum": ["bottom_center", "center", "none"],
@@ -162,6 +167,11 @@ class MeshMindMCPServer:
                     "normalize_on_import": {"type": "boolean", "default": True},
                     "pivot": PIVOT_SCHEMA,
                     "scope": SCOPE_SCHEMA,
+                    "name": {"type": "string", "description": "Join every part into one object with this name."},
+                    "blend_in": {
+                        "type": "string",
+                        "description": "Add to this scene instead of starting an empty one.",
+                    },
                 },
                 required=["script_path", "glb_out", "blend_out"],
             ),
@@ -173,7 +183,7 @@ class MeshMindMCPServer:
             _tool_spec(
                 "scene_inspect",
                 "List objects, triangles, topology metrics, UVs, and materials in a .blend scene.",
-                {"blend_in": {"type": "string"}},
+                {"object_names": ASSETS_SCHEMA, "blend_in": {"type": "string"}},
             ),
             lambda args: self._run_worker("scene_inspect", args),
         )
@@ -191,6 +201,7 @@ class MeshMindMCPServer:
                 "Import a raw mesh (.glb, .gltf, .obj, .fbx, .stl) into the pipeline scene.",
                 {
                     "path": {"type": "string"},
+                    "name": {"type": "string", "description": "Join every part into one object with this name."},
                     "normalize_on_import": {"type": "boolean", "default": False},
                     "pivot": PIVOT_SCHEMA,
                     "scope": SCOPE_SCHEMA,
@@ -377,7 +388,15 @@ class MeshMindMCPServer:
                     "high_object": {"type": "string"},
                     "output_dir": {"type": "string"},
                     "resolution": {"type": "integer", "default": 1024},
-                    "cage_extrusion": {"type": "number", "default": 0.05},
+                    "cage_extrusion": {
+                        "type": "number",
+                        "description": "Meters the rays start above the low mesh. Default: 0.5% of its size.",
+                    },
+                    "isolate": {
+                        "type": "boolean",
+                        "default": False,
+                        "description": "Hide every other object, so they cast no occlusion. For parts that move.",
+                    },
                     "samples": {"type": "integer", "default": 16},
                     "edge_padding_px": {"type": "integer", "description": "Default: resolution / 128."},
                     "margin_type": {
@@ -403,6 +422,7 @@ class MeshMindMCPServer:
                 "metrics.checks_not_run names what was not checked: report it with the result.",
                 {
                     "blend_in": {"type": "string"},
+                    "object_names": ASSETS_SCHEMA,
                     "scene_data": {"type": "object"},
                     "profile": {"type": "string", "default": "games_pc"},
                     "category": {"type": "string", "default": "prop_medium"},
@@ -453,6 +473,8 @@ class MeshMindMCPServer:
                     "angles_deg": {"type": "array", "items": {"type": "integer"}},
                     "resolution": {"type": "array", "items": {"type": "integer"}},
                     "distance": {"type": "number", "description": "Camera distance in meters."},
+                    "object_names": ASSETS_SCHEMA,
+                    "lod": {"type": "integer", "default": 0, "description": "Which LOD to show."},
                     "samples": {"type": "integer", "default": 16},
                     "blend_in": {"type": "string"},
                 },
@@ -474,6 +496,7 @@ class MeshMindMCPServer:
                     "write_provenance": {"type": "boolean", "default": True},
                     "roundtrip_verify": {"type": "boolean", "default": True},
                     "seed": {"type": "integer"},
+                    "object_names": ASSETS_SCHEMA,
                     "lods": {
                         "type": "string",
                         "enum": ["auto", "all", "lod0"],
@@ -530,7 +553,10 @@ class MeshMindMCPServer:
         if scene_data is None and not args.get("blend_in"):
             raise ValueError("asset_validate needs blend_in (or scene_data).")
         if scene_data is None:
-            scene_data = self._run_worker("scene_inspect", {"blend_in": args.get("blend_in")})
+            scene_data = self._run_worker(
+                "scene_inspect",
+                {"blend_in": args.get("blend_in"), "object_names": args.get("object_names")},
+            )
         glb_path = Path(args["glb_path"]) if args.get("glb_path") else None
         mesh_path = Path(args["mesh_path"]) if args.get("mesh_path") else None
         ref_path = Path(args["reference_mesh_path"]) if args.get("reference_mesh_path") else None
@@ -624,6 +650,9 @@ class MeshMindMCPServer:
                 "pivot": str(args.get("pivot", "bottom_center")),
                 "scope": str(args.get("scope", "asset")),
                 "source_kind": "sculta",
+                "script_sha256": res.script_sha256,
+                "name": args.get("name"),
+                "blend_in": args.get("blend_in"),
             },
         )
         return {
