@@ -27,6 +27,7 @@ import importlib.util
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -166,8 +167,10 @@ def read_json(path: pathlib.Path) -> dict[str, Any]:
 
 
 def write_json(path: pathlib.Path, data: dict[str, Any]) -> None:
-    newline = read_text(path)[1] if path.is_file() else "\n"
-    write_text(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n", newline)
+    """Mantém o recuo e o fim de linha que o arquivo já usa."""
+    text, newline = read_text(path) if path.is_file() else ("", "\n")
+    first = re.search(r'\n([ \t]+)"', text)
+    write_text(path, json.dumps(data, indent=first[1] if first else 2, ensure_ascii=False) + "\n", newline)
 
 
 # ---------------------------------------------------------------- origem
@@ -288,7 +291,12 @@ class Installer:
             print(f"    [AVISO] {exc} Seguindo sem ela.")
             self.state = {}
             self.broken_state = True
-        self.old_hashes: dict[str, str] = dict(self.state.get("hashes") or {})
+        # A 0.2.0 gravava os caminhos com "\\" no Windows.
+        hashes = self.state.get("hashes")
+        hashes = hashes if isinstance(hashes, dict) else {}
+        self.old_hashes = {str(k).replace("\\", "/"): str(v) for k, v in hashes.items()}
+        paths = self.state.get("installed_paths")
+        self.old_paths = [str(p).replace("\\", "/") for p in paths] if isinstance(paths, list) else []
         self.hashes: dict[str, str] = {}
         self.docs: list[str] = []
         self.mcp_files: list[str] = []
@@ -361,6 +369,10 @@ class Installer:
             return
         if path.is_symlink() or not path.exists():
             return
+        # Com .claude/skills apontando para .agents/skills, os dois caminhos são a mesma pasta.
+        in_use = {(self.target / r).resolve() for r in self.hashes}
+        if path.resolve() in in_use:
+            return
         edited = dir_digest(path) != self.old_hashes.get(rel)
         print(f"    [{'BACKUP' if edited else 'REMOVER'}] {rel}")
         if self.dry:
@@ -372,7 +384,9 @@ class Installer:
         else:
             path.unlink()
         for folder in (path.parent, path.parent.parent):
-            if folder != self.target and folder.is_dir() and not any(folder.iterdir()):
+            if folder == self.target or folder.is_symlink():
+                break
+            if folder.is_dir() and not any(folder.iterdir()):
                 folder.rmdir()
 
     # --- arquivos do usuário em que só um pedaço é nosso
@@ -406,7 +420,11 @@ class Installer:
         servers = dict(servers) if isinstance(servers, dict) else {}
         ours = self.state.get("mcp_entries", {}).get(rel)
         current = servers.get(MCP_NAME)
-        if current is not None and current not in (ours, entry) and not self.force:
+        # O usuário pode acrescentar campos, como env com BLENDER_BIN: eles ficam.
+        ours_still = isinstance(current, dict) and any(
+            known and all(current.get(k) == v for k, v in known.items()) for known in (ours, entry)
+        )
+        if current is not None and not ours_still and not self.force:
             print(f"    [MANTIDO] {rel}: já há um servidor '{MCP_NAME}' configurado por você")
             return False
         if entry is None:
@@ -414,6 +432,7 @@ class Installer:
                 return False
             del servers[MCP_NAME]
         else:
+            entry = {**current, **entry} if ours_still else entry
             servers[MCP_NAME] = entry
         if current != entry:
             print(f"    [OK] {rel} (servidor MCP)" if entry else f"    [LIMPO] servidor MCP em {rel}")
@@ -435,9 +454,17 @@ class Installer:
         data = read_json(path)
         before = data.get("hooks")
         before = before if isinstance(before, dict) else {}
+
+        def without_ours(group: dict[str, Any]) -> dict[str, Any] | None:
+            commands = group.get("hooks") or []
+            kept = [c for c in commands if HOOK_FILE not in json.dumps(c)]
+            if len(kept) == len(commands):
+                return group
+            return {**group, "hooks": kept} if kept else None
+
         merged = {
-            event: [e for e in entries if HOOK_FILE not in json.dumps(e)]
-            for event, entries in before.items()
+            event: [g for g in map(without_ours, groups) if g is not None]
+            for event, groups in before.items()
         }
         for event, entries in wanted.items():
             merged[event] = [*merged.get(event, []), *entries]
@@ -476,7 +503,26 @@ class Installer:
                     continue
                 if not (self.target / rel).resolve().is_relative_to(self.target):
                     raise InstallError(f"{rel} é um link para fora do projeto. Instale no projeto de destino dele.")
-                read_json(self.target / rel) if rel.endswith(".json") else read_text(self.target / rel)
+                if not rel.endswith(".json"):
+                    text = read_text(self.target / rel)[0]
+                    begin, end = text.find(BEGIN_MARK), text.find(END_MARK)
+                    if (begin < 0) != (end < 0) or end < begin:
+                        raise InstallError(f"As marcas do bloco do MeshMind em {rel} estão quebradas. Apague o bloco e rode de novo.")
+                    continue
+                data = read_json(self.target / rel)
+                for section in ("hooks",) if rel == CLAUDE_SETTINGS else ("mcpServers", "mcp"):
+                    value = data.get(section, {})
+                    good = isinstance(value, dict)
+                    if good and section == "hooks":
+                        good = all(isinstance(g, list) and all(isinstance(x, dict) for x in g) for g in value.values())
+                    if not good:
+                        raise InstallError(f"'{section}' em {rel} não está no formato esperado. Corrija e rode de novo.")
+        folders = {STATE_DIR_NAME, *(d for key in agents for d in AGENTS[key].values() if d in OWNED_DIRS)}
+        for rel in folders:
+            for part in (pathlib.PurePosixPath(rel), *pathlib.PurePosixPath(rel).parents):
+                path = self.target / part
+                if path.exists() and not path.is_dir():
+                    raise InstallError(f"{part} é um arquivo, e o instalador precisa de uma pasta com esse nome.")
 
     def install(self, agents: list[str], *, rules: bool, subagents: bool, hooks: bool, mcp: bool) -> None:
         self.preflight(agents)
@@ -544,8 +590,9 @@ class Installer:
         if not self.state:
             print("    Nada para remover (.meshmind-skills/install.json não encontrado ou ilegível).")
             return 1 if self.broken_state else 0
-        for rel in self.state.get("installed_paths") or []:
-            self.take_out(str(rel))
+        self.preflight([a for a in self.state.get("agents") or [] if a in AGENTS])
+        for rel in self.old_paths:
+            self.take_out(rel)
         for spec in AGENTS.values():
             if spec["doc"] in (self.state.get("instruction_files") or []):
                 self.doc_block(spec["doc"], None)
@@ -573,12 +620,12 @@ class Installer:
             problems += not ok
             print(f"    [{'OK' if ok else 'FALTA'}] {good if ok else bad}")
 
-        for rel in self.state.get("installed_paths") or []:
-            path = self.inside(str(rel))
+        for rel in self.old_paths:
+            path = self.inside(rel)
             if path is None or not path.exists():
                 look(False, "", f"{rel} sumiu")
             else:
-                look(dir_digest(path) == self.old_hashes.get(rel), str(rel), f"{rel} foi alterado")
+                look(dir_digest(path) == self.old_hashes.get(rel), rel, f"{rel} foi alterado")
         for rel in self.state.get("instruction_files") or []:
             path = self.target / rel
             look(path.is_file() and BEGIN_MARK in read_text(path)[0], f"bloco em {rel}", f"bloco do MeshMind sumiu de {rel}")
@@ -587,7 +634,7 @@ class Installer:
             section = data.get("mcp" if rel == "opencode.json" else "mcpServers") or {}
             look(MCP_NAME in section, f"servidor MCP em {rel}", f"servidor MCP sumiu de {rel}")
         hook_rel = f"{AGENTS['claude']['hooks']}/{HOOK_FILE}"
-        if hook_rel in (self.state.get("installed_paths") or []):
+        if hook_rel in self.old_paths:
             settings = json.dumps(read_json(self.target / CLAUDE_SETTINGS).get("hooks", {}))
             look(HOOK_FILE in settings, f"hooks em {CLAUDE_SETTINGS}", f"hooks sumiram de {CLAUDE_SETTINGS}")
         if self.state.get("version") != VERSION:
@@ -743,7 +790,7 @@ def main(argv: list[str] | None = None) -> int:
             stream.reconfigure(encoding="utf-8", errors="replace")
     try:
         return run(argv)
-    except InstallError as exc:
+    except (InstallError, OSError) as exc:
         print(f"Erro: {exc}", file=sys.stderr)
         return 2
 

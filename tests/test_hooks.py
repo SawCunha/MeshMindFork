@@ -43,7 +43,12 @@ class TestHooks(unittest.TestCase):
         self.assertEqual(self.decision("Bash", command="cd x && blender -b f.blend --python fix.py"), "ask")
         self.assertEqual(self.decision("Bash", command='"/opt/b 5/blender" --enable-autoexec f.blend'), "ask")
         self.assertEqual(self.decision("Bash", command="A=1 xvfb-run -a blender -b -P x.py"), "ask")
-        for command in ("blender --version", "grep blender --python notes.md", "ls", "echo 'unclosed"):
+        harmless = (
+            "blender --version", "grep blender --python notes.md", "ls", "echo 'unclosed",
+            'git commit -m "fix; blender --python x"', "grep -rE 'a|blender --python x' docs",
+            "cat > README.md <<'EOF'\nblender --python x.py\nEOF\nls",
+        )
+        for command in harmless:
             self.assertIsNone(self.decision("Bash", command=command), command)
         self.assertIsNone(self.decision("Write", file_path="table.sculta"))
         self.assertIsNone(self.decision(MCP + "scene_inspect"))
@@ -71,6 +76,16 @@ class TestHooks(unittest.TestCase):
         export()
         gate(False, ["GEO_NGONS"])
         self.assertIn("GEO_NGONS", self.hook("finish")["reason"])
+
+    def test_paths_follow_the_server_not_the_shell(self) -> None:
+        (self.dir / "sub").mkdir()
+        (self.dir / "a.glb").write_bytes(b"x")
+        self.track("asset_export", {}, {"exported_path": "a.glb"})
+        self.hook(
+            "track", cwd=str(self.dir / "sub"), tool_name=MCP + "asset_validate", tool_input={"glb_path": "a.glb"},
+            tool_response=json.dumps({"passed": True, "issues": []}),
+        )
+        self.assertEqual(self.hook("finish"), {})
 
     def test_fbx_is_covered_by_the_gate_on_its_blend(self) -> None:
         (self.dir / "a.fbx").write_bytes(b"x")

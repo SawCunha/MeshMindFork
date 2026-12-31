@@ -99,6 +99,55 @@ class TestKeepsUserWork(InstallerCase):
         self.run_it("--remover")
         self.assertEqual(json.loads(path.read_text())["mcpServers"]["meshmind"], {"command": "mine"})
 
+    def test_user_command_inside_our_hook_group_stays(self) -> None:
+        self.run_it("--para", "claude")
+        path = self.dir / ".claude/settings.json"
+        data = json.loads(path.read_text())
+        data["hooks"]["Stop"][0]["hooks"].append({"type": "command", "command": "my-lint.sh"})
+        path.write_text(json.dumps(data))
+        for option in ((), ("--remover",)):
+            self.run_it(*option)
+            self.assertIn("my-lint.sh", path.read_text())
+        self.assertNotIn("meshmind", path.read_text())
+
+    def test_env_added_to_the_server_stays_on_update(self) -> None:
+        self.run_it("--para", "claude")
+        path = self.dir / ".mcp.json"
+        data = json.loads(path.read_text())
+        data["mcpServers"]["meshmind"]["env"] = {"BLENDER_BIN": "/b"}
+        path.write_text(json.dumps(data, indent="\t"))
+        with mock.patch.object(installer, "mcp_entry", return_value={"command": "new", "args": []}):
+            self.run_it()
+        self.assertEqual(json.loads(path.read_text())["mcpServers"]["meshmind"], {"command": "new", "args": [], "env": {"BLENDER_BIN": "/b"}})
+        self.assertIn("\n\t", path.read_text())
+
+    def test_unexpected_shapes_stop_before_any_change(self) -> None:
+        cases = {
+            ".claude/settings.json": '{"hooks": {"Stop": null}}',
+            ".mcp.json": '{"mcpServers": ["x"]}',
+            "CLAUDE.md": f"{installer.END_MARK}\n{installer.BEGIN_MARK}\n",
+            ".claude/rules": "a file",
+        }
+        for rel, text in cases.items():
+            path = self.write(rel, text)
+            before = self.files()
+            self.run_it("--para", "claude", code=2)
+            self.assertEqual(self.files(), before, rel)
+            path.unlink()
+
+    @unittest.skipIf(os.name == "nt", "links need a privilege on Windows")
+    def test_claude_skills_linked_to_agents_skills(self) -> None:
+        (self.dir / ".agents/skills").mkdir(parents=True)
+        (self.dir / ".claude").mkdir()
+        (self.dir / ".claude/skills").symlink_to("../.agents/skills")
+        self.run_it("--para", "claude,opencode")
+        self.run_it("--para", "opencode")
+        self.assertTrue((self.dir / ".agents/skills/unity-asset-export/SKILL.md").is_file())
+        self.run_it("--para", "claude")
+        self.run_it("--remover")
+        self.assertTrue((self.dir / ".claude/skills").is_symlink())
+        self.assertFalse((self.dir / "CLAUDE.md").exists())
+
     @unittest.skipIf(os.name == "nt", "links need a privilege on Windows")
     def test_links_are_not_followed(self) -> None:
         outside = self.dir.parent / "shared"
@@ -139,6 +188,16 @@ class TestStateFile(InstallerCase):
         self.assertEqual(sorted(p.name for p in (self.dir / ".claude/rules").iterdir()), ["3d-assets.md"])
         self.assertFalse(edited.exists())
         self.assertEqual(len(self.previous()), 1)
+
+    def test_update_of_a_windows_0_2_0(self) -> None:
+        self.run_it("--para", "claude", "--sem-hooks", "--sem-mcp", "--sem-agentes")
+        state = self.dir / ".meshmind-skills/install.json"
+        data = json.loads(state.read_text())
+        data["hashes"] = {k.replace("/", "\\"): v for k, v in data["hashes"].items()}
+        data["installed_paths"] = list(data["hashes"])
+        state.write_text(json.dumps(data))
+        self.assertNotIn("MANTIDO", self.run_it())
+        self.assertTrue((self.dir / SKILL / "SKILL.md").is_file())
 
     def test_state_file_cannot_point_outside(self) -> None:
         victim = self.dir.parent / "victim"

@@ -46,7 +46,8 @@ def save(path: Path, data: dict) -> None:
 
 
 def full(event: dict, path: str) -> str:
-    return str((Path(event.get("cwd") or project(event)) / path).resolve())
+    """The MCP server runs from the project folder, wherever the shell of the agent is now."""
+    return str((project(event) / path).resolve())
 
 
 def payload(response: object) -> dict:
@@ -75,12 +76,21 @@ def ask(decision: str, reason: str) -> dict:
 
 def blender_calls(command: str) -> list[list[str]]:
     """Each call of the Blender executable in a shell command, as a list of words."""
+    # The body of a heredoc is text for a file, not a command.
+    command = re.sub(r"<<-?\s*(['\"]?)(\w+)\1(.*?)\n.*?\n\s*\2(?=\n|$)", r"\3", command, flags=re.S)
+    parts: list[list[str]] = [[]]
+    try:
+        lexer = shlex.shlex(command.replace("\\\n", " "), posix=os.name != "nt", punctuation_chars=";&|()\n")
+        lexer.whitespace, lexer.commenters = " \t\r", ""
+        for word in lexer:
+            if set(word) <= set(";&|()\n"):
+                parts.append([])
+            else:
+                parts[-1].append(word)
+    except ValueError:  # unclosed quote: not worth guessing
+        return []
     calls = []
-    for part in re.split(r"&&|\|\||[;|\n]", command):
-        try:
-            words = shlex.split(part, posix=os.name != "nt")
-        except ValueError:
-            words = part.split()
+    for words in parts:
         # Step over VAR=value, wrappers such as xvfb-run, and their options.
         while words and re.match(r"\w+=|-|&$|(sudo|env|time|nohup|xvfb-run)$", words[0]):
             words = words[1:]
