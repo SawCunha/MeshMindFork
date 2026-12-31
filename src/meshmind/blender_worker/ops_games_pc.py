@@ -192,6 +192,7 @@ def _save_blend(blend_path: str | None) -> None:
     if blend_path:
         target = Path(blend_path)
         target.parent.mkdir(parents=True, exist_ok=True)
+        bpy.context.preferences.filepaths.save_version = 0  # no .blend1 beside it at every step
         bpy.ops.wm.save_as_mainfile(filepath=str(target))
 
 

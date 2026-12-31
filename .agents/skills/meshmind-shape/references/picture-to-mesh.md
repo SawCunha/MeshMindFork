@@ -6,8 +6,10 @@ For what is hard to describe in measures: rocks, statues, creatures, plants, or 
 
 1. `meshmind:neural_list_backends`. Use one with `available: true`. None? Say that a generator has to be installed, point to `docs/neural.md` of the MeshMind repository, and do not promise a date or a result.
 2. **Whose picture is it?** The license goes in `image_license_id`: `own-work` when the user made it, the license when it came from a site, nothing when nobody knows. Without it the asset is recorded as not cleared for commercial use, until the user says it: `source_licenses` in `asset_export`.
-3. **Cut out the background.** Pixal3D, TRELLIS.2 and TripoSR remove it with a model that is not for commercial use, so MeshMind refuses a picture without transparency for them. With `rembg` installed it cuts by itself. Without it, ask the user for a PNG with a transparent background.
+3. **Cut out the background.** The official Pixal3D and TRELLIS.2, and TripoSR, remove it with a model that is not for commercial use, so MeshMind refuses a picture without transparency for them. With `rembg` installed it cuts by itself. Without it, ask the user for a PNG with a transparent background.
 4. The whole object has to be in the picture, from the front and a little above, with soft light. What the picture does not show is invented.
+
+The official Pixal3D and TRELLIS.2 also write the GLB with a library that is not for commercial use (`nvdiffrast`), and are refused for it. `commercial_safe_as_configured` in `neural_list_backends` tells which one is installed. The answer is not to accept the license: point the user to the versions without it, in `docs/neural.md` of the MeshMind repository.
 
 `accept_restricted_license` is for the user to decide, after reading what it means: the asset cannot be sold. Never pass it to get past an error.
 

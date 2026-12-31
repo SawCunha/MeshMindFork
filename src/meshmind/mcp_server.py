@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from meshmind import __version__
+from meshmind.artcraft import RECIPES, create_texture
 from meshmind.blender_bridge import BlenderBridge
 from meshmind.geometry_qa import compute_hausdorff_distance, detect_floaters
 from meshmind.gltf_check import inspect_glb
@@ -22,8 +23,8 @@ from meshmind.neural import (
     create_default_registry,
     slice_prop_sheet,
 )
-from meshmind.profiles import list_profiles, load_profile
 from meshmind.neural.pictures import is_turned, open_rgba
+from meshmind.profiles import list_profiles, load_profile
 from meshmind.provenance import (
     CREDIT_LICENSES,
     is_commercial_safe,
@@ -34,6 +35,8 @@ from meshmind.provenance import (
 from meshmind.quality_gate import validate_scene_report
 from meshmind.sculta_bridge import MINIMUM_RECOMMENDED_VERSION, ScultaBridge
 from meshmind.security import ExecutionPolicy
+from meshmind.viewer import write_viewer
+from meshmind.workspace import asset_folder
 
 # Commands whose only result is a changed scene.
 SCENE_EDITS = {
@@ -312,12 +315,78 @@ class MeshMindMCPServer:
                     "script_path": {"type": "string"},
                     "preview_out": {"type": "string", "description": "PNG to write."},
                     "drawing_out": {"type": "string", "description": "Optional SVG with measures."},
+                    "glb_out": {"type": "string", "description": "Optional GLB of this round, for model_viewer."},
                     "size": {"type": "integer", "default": 1024},
                     "strict": {"type": "boolean", "default": True},
                 },
                 required=["script_path", "preview_out"],
             ),
             self._handle_sculta_preview,
+        )
+        self._register(
+            _tool_spec(
+                "model_viewer",
+                "Write one HTML page where the user turns the model, on the computer or phone, with no internet: "
+                "views, wireframe, measures, a person for scale, and the parts one by one or taken apart. "
+                "Pass the GLB of every round to compare them. Works for a draft and for the final asset.",
+                {
+                    "models": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                            "type": "object",
+                            "properties": {"path": {"type": "string"}, "label": {"type": "string"}},
+                            "required": ["path"],
+                        },
+                        "description": "GLB files, from the oldest round to the newest, which opens first.",
+                    },
+                    "output_path": {"type": "string", "description": "HTML to write, e.g. preview/SM_Chest.html."},
+                    "title": {"type": "string"},
+                    "language": {"type": "string", "enum": ["pt", "en"], "default": "pt"},
+                },
+                required=["models", "output_path"],
+            ),
+            self._handle_model_viewer,
+        )
+        self._register(
+            _tool_spec(
+                "asset_folder",
+                "Create the folders of one asset (delivery, source, textures, preview, work) and return their "
+                "paths. With tidy, move the loose files of its root into them. Nothing is deleted or replaced.",
+                {
+                    "path": {"type": "string", "description": "Folder of the asset, e.g. models/SM_Chest."},
+                    "tidy": {"type": "boolean", "default": False},
+                    "dry_run": {"type": "boolean", "default": False, "description": "Only say what would move."},
+                },
+                required=["path"],
+            ),
+            lambda args: asset_folder(
+                Path(args["path"]), tidy=args.get("tidy") is True, dry_run=args.get("dry_run") is True
+            ),
+        )
+        self._register(
+            _tool_spec(
+                "texture_create",
+                "Make a tiling texture set with MaterialCraft, from ArtCraft (no AI): wood boards, hammered metal, "
+                "stone or fabric, in the color asked for, or the user's own MaterialCraft graph. Returns the "
+                "arguments for material_from_textures and a picture. While it says running, call it again with "
+                "the same arguments: 512 takes about a minute, 1024 a few.",
+                {
+                    "output_dir": {"type": "string", "description": "One folder per texture, e.g. textures/wood."},
+                    "material": {"type": "string", "enum": sorted(RECIPES)},
+                    "color": {"type": "string", "description": "Mean color, such as #7a5230. Default: the usual one."},
+                    "wear": {"type": "number", "minimum": 0, "maximum": 1, "default": 0.5,
+                             "description": "Dirt, scuffs, rust. 0 is new: use it for clean brass or steel."},
+                    "seed": {"type": "integer", "minimum": 0, "maximum": 19, "default": 0, "description": "Another drawing."},
+                    "size": {"type": "integer", "enum": [256, 512, 1024, 2048], "default": 1024},
+                    "tile_size_m": {"type": "number", "description": "Meters covered by one repetition."},
+                    "graph_path": {"type": "string", "description": "A .sbs or .mcmat of the user, instead of material."},
+                    "graph_inputs": {"type": "object", "description": "Values for the inputs of that graph."},
+                    "wait_seconds": {"type": "number", "default": 45, "description": "Answer after this long, even if running."},
+                },
+                required=["output_dir"],
+            ),
+            create_texture,
         )
         self._register(
             _tool_spec(
@@ -856,7 +925,7 @@ class MeshMindMCPServer:
     def _handle_sculta_preview(self, args: dict[str, Any]) -> dict[str, Any]:
         res = self.sculta.eval_script(
             Path(args["script_path"]),
-            None,
+            Path(args["glb_out"]) if args.get("glb_out") else None,
             strict=bool(args.get("strict", True)),
             preview_path=Path(args["preview_out"]),
             drawing_path=Path(args["drawing_out"]) if args.get("drawing_out") else None,
@@ -867,9 +936,22 @@ class MeshMindMCPServer:
         return {
             "preview": res.preview_path,
             "drawing": res.drawing_path,
+            "glb": res.output_path,
             "report": res.stdout.strip(),
             "warnings": res.warnings,
         }
+
+    def _handle_model_viewer(self, args: dict[str, Any]) -> dict[str, Any]:
+        english = str(args.get("language", "pt")).lower().startswith("en")
+        models = [
+            (str(m.get("label") or f"{'Round' if english else 'Rodada'} {number}"), Path(m["path"]))
+            for number, m in enumerate(args["models"], 1)
+        ]
+        page = write_viewer(
+            models, Path(args["output_path"]), title=str(args.get("title") or ""), language="en" if english else "pt"
+        )
+        megabytes = round(page.stat().st_size / 1e6, 1)
+        return {"page": str(page), "megabytes": megabytes, "models": [label for label, _ in models]}
 
     def _handle_neural_list_backends(self, args: dict[str, Any]) -> dict[str, Any]:
         return {

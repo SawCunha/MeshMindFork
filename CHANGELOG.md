@@ -10,6 +10,7 @@ Correções da Fase 2, encontradas rodando cada ferramenta com casos reais e len
 - **A imagem de entrada conta:** `image_license_id` em `neural_generate_asset`. No Pixel Match, `license_id` não é mais `own-work` por conta própria. Sem licença, o asset sai com `commercial_safe: false`.
 - `source_licenses` em `asset_export` completa a licença que faltou, sem gerar de novo. `CC0`, `MIT License` e parecidos são entendidos, e CC BY entra com o aviso de citar o autor.
 - **Importar depois não limpa a licença:** a malha gerada leva um `.sources.json`, lido por `scene_import_mesh`.
+- **Exportação do GLB:** as versões oficiais do Pixal3D e do TRELLIS.2 usam o `nvdiffrast`, de licença não comercial, e agora são recusadas ou marcadas como não comerciais. [docs/neural.md](docs/neural.md) mostra duas versões MIT sem ele, que o MeshMind reconhece.
 - Catálogo corrigido com as restrições de cada gerador.
 
 **Pixel Match**
@@ -34,13 +35,17 @@ Correções da Fase 2, encontradas rodando cada ferramenta com casos reais e len
 - `pillow` entrou no extra `qa`: sem ele, as folhas de props falhavam na instalação padrão.
 - **UV:** uma textura que não é quadrada esmagava o UV inteiro (defeito desde a 0.3.0). **Prévia:** imagem larga não corta mais o objeto.
 
+**Novidades**
+
+- **Girar o modelo:** `model_viewer` grava uma página que abre no computador e no celular, sem internet: vistas, malha, medidas, uma pessoa para comparar o tamanho, e as peças juntas ou separadas. Todas as rodadas ficam na mesma página. `sculta_preview` ganhou `glb_out`.
+- **Texturas com o ArtCraft:** `texture_create` faz madeira, metal, pedra e tecido com o MaterialCraft, na cor e no desgaste pedidos, ou usa um material feito nele pelo usuário. `meshmind artcraft install` baixa o programa e confere o SHA-256. Guia em [docs/artcraft.md](docs/artcraft.md). O exemplo `examples/materialcraft/` virou parte do programa.
+- **Pastas:** `asset_folder` cria as pastas de cada asset e guarda o que ficou solto na raiz, sem apagar nem substituir nada.
+
 **Skills**
 
 - `asset-shaper` também faz a forma a partir de uma imagem, e a ficha pergunta de quem ela é.
 - **Pastas:** cada asset tem `delivery/`, `source/`, `textures/`, `preview/` e `work/`, com só a ficha na raiz.
 - Guia [docs/neural.md](docs/neural.md): como ligar cada gerador, comandos e licenças.
-
-**Para decidir:** Pixal3D e TRELLIS.2 exportam com o `nvdiffrast`, de licença não comercial. O MeshMind avisa, mas ainda os trata como comerciais.
 
 **Mudanças de comportamento:** o arquivo gerado precisa terminar em `.glb`; Pixal3D, TRELLIS.2 e TripoSR recusam imagem sem transparência quando não há `rembg`; sem licença da imagem, o asset não é comercial; `coverage_ratio` do Pixel Match é a parte do UV usado, e não da textura inteira; `next_pipeline_steps` vem vazio quando a geração falha.
 

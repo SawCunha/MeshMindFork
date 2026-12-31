@@ -47,7 +47,7 @@ The format is settled here, because stage 3 already exports: for Unity, the tabl
 
 **You are the only one who writes in the sheet.** After each answer, update "Where it is" and add one line to "History": who, what came out, what was decided. Do it before showing anything to the user, so that the work can be picked up by somebody else at any point.
 
-**Everything of one asset goes in its own folder**, sorted as "Folders" of the model sheet says. Give each subagent the subfolder it writes in, not the root.
+**Everything of one asset goes in its own folder**, sorted as "Folders" of the model sheet says: `meshmind:asset_folder` creates it before the first file, and with `tidy: true` puts away what a subagent left loose. Call it after each stage. Give each subagent the subfolder it writes in, not the root.
 
 **Read the `STATUS` of the answer:**
 
@@ -63,7 +63,7 @@ One asset has one builder at a time, because two would write in the same `.blend
 
 The approvals belong to this conversation: a subagent cannot ask the user in the middle of its work.
 
-- **Shape:** picture, measures and assumptions shown; wait for the answer.
+- **Shape:** picture, the page to turn the model, measures and assumptions shown; wait for the answer.
 - **Material:** `lit` contact sheet shown before exporting; wait for the answer.
 
 When the user said to go straight to the end, or nobody is there to answer, do not stop at these two: do one shape round by yourself and say so in the delivery. The questions of the model sheet are still asked.
@@ -74,4 +74,4 @@ When the user said to go straight to the end, or nobody is there to answer, do n
 
 The last review was of the exported file? If not, ask `asset-reviewer` once more, with the final pictures and the sheet.
 
-Then give the user: the contact sheet, the files, the updated model sheet, and a short table with dimensions, triangles per LOD, materials, texture size and the gate result. Name what was **not** checked (`metrics.checks_not_run`) and that nobody has opened it in the engine yet. A `.glb` opens in Blender with File > Import, not with File > Open.
+Tidy the folder and add the final GLB to the page in `preview/`, with `meshmind:model_viewer`. Then give the user: the contact sheet, the page, the files, the updated model sheet, and a short table with dimensions, triangles per LOD, materials, texture size and the gate result. Name what was **not** checked (`metrics.checks_not_run`) and that nobody has opened it in the engine yet. A `.glb` opens in Blender with File > Import, not with File > Open.

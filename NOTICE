@@ -14,6 +14,9 @@ Commercial Use & Third-Party Notices:
   licenses and terms of use.
 - Default background-removal tooling must use permissive MIT alternatives
   (BiRefNet-lite or rembg), NOT non-commercial models (e.g., BRIA RMBG-2.0).
+- The page written by `model_viewer` contains three.js (MIT, Copyright 2010-2026
+  three.js authors). `texture_create` runs MaterialCraft, from ArtCraft (MIT or
+  Apache-2.0), which the user installs separately.
 - No GPL/AGPL source code is copied into the MeshMind core. External GPL-3.0
   tools (such as Blender and an optional PyMeshLab worker) are invoked strictly
   as isolated CLI subprocesses and are not redistributed by this repository.

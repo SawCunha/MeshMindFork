@@ -103,7 +103,7 @@ Nada.
 
 ## Folders
 
-One folder per asset. The root holds only the sheet, so that whoever opens it knows where to go:
+One folder per asset, made by `meshmind:asset_folder`. The root holds only the sheet, so that whoever opens it knows where to go:
 
 ```text
 SM_Chest/
@@ -111,11 +111,12 @@ SM_Chest/
 ├── delivery/     what goes into the game: FBX or GLB, .provenance.json, and textures/ with the maps
 ├── source/       what is edited: .sculta, .blend, the picture sent by the user
 ├── textures/     downloaded or created sets, one folder each, with the .json of the license
-├── preview/      pictures shown to the user: shape_r1.png, shape_r2.png, material.png
-└── work/         everything else: test renders, GLBs only for the gate, logs. Can be thrown away
+├── preview/      what the user looks at: SM_Chest.html, with every round to turn, and one picture per round
+└── work/         everything else: GLB of each round, test renders, logs. Can be thrown away
 ```
 
 - `delivery/` has only final files. The bake writes in `delivery/textures/`; failed attempts go to `work/`.
+- Something loose in the root? `meshmind:asset_folder` with `tidy: true` moves it by type and says what it did not recognize. It deletes nothing.
 - A set of several assets has one folder like this for each.
 - The project already has its own folders for models? Follow them for `delivery/`, and keep the rest here.
 
