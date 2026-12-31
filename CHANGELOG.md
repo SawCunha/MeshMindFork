@@ -20,6 +20,12 @@ Personagens, criaturas e partes que se movem: skill, ferramentas e conferência.
 - **Animação:** `clip_import` passa um BVH, GLB ou FBX de outro esqueleto, com cauda e orelhas acompanhando. `clip_create` escreve uma a partir de poses. `clip_preview` mostra os quadros.
 - **Objetos:** `part_set_joint` põe o pivô de portas, gavetas e rodas, com eixo, limites e animação.
 
+**Texturas de roupa com o ArtCraft, sem IA**
+
+- `texture_create` ganhou 13 tecidos, em três estilos: realista (jeans, tricô, couro, veludo, brocado), cartunesco (pano, tricô, couro) e maluco (galáxia, ilusão de ótica, escamas de arco-íris, magma, retalhos). Todos aceitam outra cor.
+- Repetem sem emenda, e os LODs da malha usam a mesma textura. A referência diz a que distância cada detalhe some.
+- Galáxia e magma trazem também o mapa de brilho, que por enquanto se liga à mão na engine.
+
 **Modelos de IA para esqueleto e movimento**
 
 - `neural_rig_mesh` (UniRig) e `neural_make_motion` (Kimodo), opcionais. Os modelos do Kimodo sem uso comercial são recusados. [docs/character.md](docs/character.md) mostra como ligar.

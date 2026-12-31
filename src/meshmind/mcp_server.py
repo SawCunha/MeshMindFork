@@ -392,7 +392,8 @@ class MeshMindMCPServer:
             _tool_spec(
                 "texture_create",
                 "Make a tiling texture set with MaterialCraft, from ArtCraft (no AI): wood boards, hammered metal, "
-                "stone or fabric, in the color asked for, or the user's own MaterialCraft graph. Returns the "
+                "stone or plain fabric; for clothes, realistic (denim, knit, leather, velvet, brocade), cartoon (toon_cloth, "
+                "toon_knit, toon_leather) or wild (galaxy, op_art, holo_scales, magma, patchwork); in the color asked for, or the user's own MaterialCraft graph. Returns the "
                 "arguments for material_from_textures and a picture. While it says running, call it again with "
                 "the same arguments: 512 takes about a minute, 1024 a few.",
                 {

@@ -26,8 +26,8 @@ Match style as well as fabric: in a stylized game, a flat color with good seams 
 
 ## Making it
 
-- A plain weave: `meshmind:texture_create` with `material: "fabric"`.
-- Denim, knit, leather, felt: a CC0 set from ambientCG or Poly Haven, applied with `meshmind:material_from_textures` and the `tile_size_m` of the table. The user can also bring a graph from MaterialCraft.
+- `meshmind:texture_create` makes 13 fabrics for clothes in three styles, realistic, cartoon and wild, and a plain weave (`fabric`). Read `fabric-styles.md` to choose, size and keep them readable from far.
+- Felt, silk, lace and others: a CC0 set from ambientCG or Poly Haven, applied with `meshmind:material_from_textures` and the `tile_size_m` of the table. The user can also bring a graph from MaterialCraft.
 - **Direction matters:** threads follow the length of the sleeve and of the leg. Turn the UV of each panel, not the texture.
 - Hide UV seams where a real garment has them: side, inner sleeve, shoulder.
 - Stitches, buttonholes and zippers go in the normal map of the unique layer. Above 3 mm, or on the outline, model them.

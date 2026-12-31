@@ -17,6 +17,7 @@ It serves any animal or creature, any style and any engine. Those are answers of
 | Skeleton and weights | `meshmind:rig_landmarks`, then `meshmind:rig_create`. For a creature they do not fit, `meshmind:neural_rig_mesh` |
 | Look at it bending | `meshmind:rig_pose_test` |
 | Clothes | `meshmind:garment_from_body`, `meshmind:rig_transfer_weights`, `meshmind:body_hide_covered` |
+| Fabrics | `meshmind:texture_create`: 13 made for clothes, in three styles |
 | Fur | `meshmind:fur_tufts` for the outline; the texture for the rest |
 | Clips | `meshmind:clip_import`, `meshmind:clip_create`, `meshmind:neural_make_motion`, seen with `meshmind:clip_preview` |
 | Doors, wheels, drawers | `meshmind:part_set_joint` |
@@ -38,7 +39,7 @@ These tools were tested on simple test characters and on two sample models, not 
 | Body, regions, loops, kinds of legs | `references/body.md` |
 | Skeleton, weights and poses to test | `references/skeleton.md` |
 | Clothes and what they hide | `references/clothes.md` |
-| Fabric textures | `references/fabric.md` |
+| Fabric textures | `references/fabric.md`, and `references/fabric-styles.md` to create them: realistic, cartoon or wild |
 | Fur, and notes on feathers and scales | `references/fur.md` |
 | Clips, retargeting and loops | `references/animation.md` |
 | AI models for skeleton and movement: which fit, which may be sold | `references/animation-models.md` |
