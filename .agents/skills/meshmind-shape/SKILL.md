@@ -1,6 +1,6 @@
 ---
 name: meshmind-shape
-description: Makes the shape of a hard-surface 3D object as a Sculta script, previews it in seconds from four views and changes it in rounds until the user approves, with no UV, texture or export. Use when the user wants only a blockout, a shape draft or a quick look at proportions, asks to change the proportions, parts or measures of a .sculta script, or when meshmind-asset reaches the shape stage. Not for a complete new game asset (meshmind-asset), repairing, texturing or exporting a mesh (meshmind-finish), organic sculpting, characters, 3D printing, or drawing 2D concepts.
+description: Makes the shape of a 3D object, as a Sculta script for hard-surface objects or from a picture with a neural backend for organic ones, previews it and changes it in rounds until the user approves, with no UV, texture or export. Use when the user wants only a blockout, a shape draft or a quick look at proportions, asks to change the proportions, parts or measures of a .sculta script, wants the raw mesh of a picture or of a sheet of props, or when meshmind-asset reaches the shape stage. Not for a complete new game asset (meshmind-asset), repairing, texturing or exporting a mesh (meshmind-finish), sculpting by hand, rigged characters, 3D printing, or drawing 2D concepts.
 ---
 
 # Shape rounds
@@ -8,6 +8,8 @@ description: Makes the shape of a hard-surface 3D object as a Sculta script, pre
 Goal: a shape that the user looked at and approved. Answer in the language of the user.
 
 Came here without a model sheet? Ask, in one message, where it will be used, the real size, and which parts move or come off. Textures can wait: this stage has none.
+
+**From a picture, or an organic shape?** Read `references/picture-to-mesh.md` and use steps 4 to 6 below for the approval. The rest of this page is about Sculta.
 
 Read `references/sculta-scripts.md` before writing the script. For what Sculta cannot describe, use `meshmind:mesh_create_primitive` with `dimensions` plus `meshmind:mesh_apply_modifier`, and preview with `meshmind:render_preview_views` in `clay` mode.
 

@@ -31,11 +31,11 @@ Halfway through? Read "Where it is" in the model sheet and go on from there. Wit
 
 ## 1. Model sheet
 
-Call `meshmind:blender_status`, `meshmind:sculta_status` and, for organic shapes or reference images, `meshmind:neural_list_backends`.
+Call `meshmind:blender_status` and `meshmind:sculta_status`. For an organic shape, or when the user sends a picture to be turned into a model, also `meshmind:neural_list_backends`.
 
 - **No `meshmind` tools?** Say that the MCP server is not connected and point to the installer or to "Ligar o servidor MCP" in `docs/installation.md` of the MeshMind repository. Do not replace it with a script of your own: the result would have no gate and no provenance.
 - **No Blender?** The shape stage still works with Sculta alone. Say that finishing needs Blender 5.2 LTS.
-- **Hybrid routing (Phase 2):** Hard-surface, modular, furniture and mechanical props go to Sculta (`asset-shaper`). Organic shapes, sculptures, rocks or image-to-3D requests use a local MIT neural backend (`pixal3d`, `trellis2`, `partcrafter`, `triposr`) via `meshmind:neural_generate_asset` with `blend_out` (and `meshmind:neural_slice_prop_sheet` for grid prop sheets), render a preview with `meshmind:render_preview_views` for shape approval, and then enter stage 3 (`meshmind-finish`) — never deliver a raw neural mesh. Never enable `accept_restricted_license` (`sf3d`, `hunyuan3d`) unless the user explicitly approves a non-commercial/restricted asset.
+- **How the shape is made** goes in the sheet. Furniture, architecture, weapons and machines: Sculta, which is exact and editable. Rocks, statues, creatures, or "make this picture 3D": a neural backend, if one is available. None is? Say so, and offer Sculta for a simple version. `asset-shaper` does both ways.
 
 Read `references/model-sheet.md` and write the sheet. **Where it will be used, how it should look, the texture of each material and which parts are separate are always asked when the request does not say**, in one message, each with a suggested answer. Then stop and wait: modeling starts after the answer. With everything answered, show the complete sheet and go on without waiting again.
 
@@ -46,6 +46,8 @@ The format is settled here, because stage 3 already exports: for Unity, the tabl
 **The sheet is the memory they share.** They do not see this conversation, nor each other. Each call carries: the path of the model sheet, the files to start from, the output folder, and what to do in this round. What the user said about the asset goes into the sheet before the call, not only into the call.
 
 **You are the only one who writes in the sheet.** After each answer, update "Where it is" and add one line to "History": who, what came out, what was decided. Do it before showing anything to the user, so that the work can be picked up by somebody else at any point.
+
+**Everything of one asset goes in its own folder**, sorted as "Folders" of the model sheet says. Give each subagent the subfolder it writes in, not the root.
 
 **Read the `STATUS` of the answer:**
 

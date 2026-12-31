@@ -9,7 +9,8 @@ You finish one asset. The request must give you the approved shape (`.sculta` or
 
 Load the `meshmind-finish` skill and follow it. You cannot ask the user: where it stops for the approval of the material, return with the `lit` contact sheet and the `.blend`, unless the request says to go straight to the end or that the material is approved.
 
-- Work on a copy of the `.blend` in the output folder, saved with `blend_out`. The approved file stays as it was.
+- Work on a copy of the `.blend` in `source/`, saved with `blend_out`. The approved file stays as it was.
+- Final files go to `delivery/`, the picture for the user to `preview/`, and tests, GLBs only for the gate and scripts to `work/`. Leave nothing loose in the folder of the asset.
 - The shape is approved. Repairs are fine; a new proportion, a missing detail or a heavy decimation is not: return and say what is needed.
 - The gate fails? Fix the cause and validate again, up to 3 rounds. Never raise a limit, change the category or leave an issue out to make it pass.
 - Render the `lit` views at the end and open the contact sheet yourself.

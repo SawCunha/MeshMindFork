@@ -4,12 +4,13 @@ One page that says what will be made. The user fills the gaps, the shape and the
 
 ## Always ask
 
-Four subjects, whenever the request does not answer them. **Never fill them with a default in silence**, not even when the user said to go straight to the end: a wrong guess here means doing the model again.
+These subjects, whenever the request does not answer them. **Never fill them with a default in silence**, not even when the user said to go straight to the end: a wrong guess here means doing the model again.
 
 | Subject | What has to be known | Suggest |
 | :-- | :-- | :-- |
 | **Use** | Engine, kind of game, and how close the camera gets: in the hand, across the room, far away | What the request hints at |
 | **Look** | Realistic or stylized, new or worn, real size or what it has to fit | A picture of reference, if the user has one |
+| **Picture**, when one is sent | Whose it is and its license, and whether it is the model to copy or only an idea | "Did you make it?" A picture from the web without a license leaves the asset out of commercial use |
 | **Texture** | Each material by name, and where its texture comes from: files of the user, a CC0 set to be found, a procedural one, or flat color | Two or three options per material, in words: "old gray-brown boards" or "clean dark oak" |
 | **Separation** | Which parts move, come off or are changed in the game, how (turns, slides, comes off), and whether somebody else will animate | The usual parts of the object: the lid of a chest, the drawer of a table |
 
@@ -67,6 +68,7 @@ Below the minimum is a warning, not an error: a table made of five boxes does no
 | **Aparência** | Realista, gasto pelo tempo |
 | **Tamanho** | 0,90 x 0,55 x 0,60 m |
 | **Categoria e limite** | `prop_medium`, até 6.000 triângulos no LOD0 |
+| **Como a forma é feita** | Sculta |
 | **Entrega** | Um FBX por peça, com LODs, e texturas de 2048 |
 
 ## Materiais
@@ -98,5 +100,23 @@ Nada.
 ```
 
 "Onde está" comes first in the file, because it is what anyone opens the sheet for. Use one of: não começou, **em andamento**, esperando você, refazendo, aprovada, pulada (and why). Update it whenever a stage starts, stops or comes back.
+
+## Folders
+
+One folder per asset. The root holds only the sheet, so that whoever opens it knows where to go:
+
+```text
+SM_Chest/
+├── SM_Chest.sheet.md
+├── delivery/     what goes into the game: FBX or GLB, .provenance.json, and textures/ with the maps
+├── source/       what is edited: .sculta, .blend, the picture sent by the user
+├── textures/     downloaded or created sets, one folder each, with the .json of the license
+├── preview/      pictures shown to the user: shape_r1.png, shape_r2.png, material.png
+└── work/         everything else: test renders, GLBs only for the gate, logs. Can be thrown away
+```
+
+- `delivery/` has only final files. The bake writes in `delivery/textures/`; failed attempts go to `work/`.
+- A set of several assets has one folder like this for each.
+- The project already has its own folders for models? Follow them for `delivery/`, and keep the rest here.
 
 Leave out a line that does not apply. A change asked later goes into the sheet first, and then into the model.
