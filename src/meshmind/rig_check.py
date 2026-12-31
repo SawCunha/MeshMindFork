@@ -121,7 +121,7 @@ def _check_clips(
                 continue
             moved.add(node)
             times = glb.rows(sampler["input"])
-            duration = max(duration, times[-1][0])
+            duration = max(duration, times[-1][0] - times[0][0])
             if path == "weights":
                 continue
             values = glb.rows(sampler["output"])

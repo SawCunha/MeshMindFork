@@ -1212,7 +1212,10 @@ class MeshMindMCPServer:
             try:
                 record = json.loads(path.read_text(encoding="utf-8"))
                 known = [dict(s) for s in record["sources"]]
-                if digest == (record.get("asset_sha256") or known[0].get("sha256")) and (known or record.get("commercial_safe")):
+                if digest == (record.get("asset_sha256") or known[0].get("sha256")):
+                    if record.get("asset_sha256") and not record.get("commercial_safe"):
+                        # What was said of the whole asset holds, whatever its parts are.
+                        known.append({"kind": "external", "file": mesh.name, "license": str(record.get("license", "unknown"))})
                     return known
             except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError):
                 continue

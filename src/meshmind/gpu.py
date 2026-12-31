@@ -50,8 +50,11 @@ def _write_note(path: Path, **data: Any) -> None:
 
 def _take(path: Path) -> int | None:
     """The open lock file, or None when somebody else has it."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    handle = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        handle = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError as exc:
+        raise RuntimeError(f"The queue of the video card cannot be written in {path}: {exc}. Choose another place in MESHMIND_GPU_LOCK.") from exc
     try:
         if os.name == "nt":
             import msvcrt
@@ -64,7 +67,7 @@ def _take(path: Path) -> int | None:
     except OSError:
         os.close(handle)
         return None
-    if os.name == "nt" and _running(_note(path).get("pid")):
+    if os.name == "nt" and _seconds(_note(path)) < 12 * 3600 and _running(_note(path).get("pid")):
         # Here a model does not inherit the lock: it may have outlived the server that started it.
         os.close(handle)
         return None
@@ -114,9 +117,13 @@ def other_models() -> list[dict[str, Any]]:
     return found
 
 
+def _seconds(note: dict[str, Any]) -> float:
+    began = note.get("started")
+    return max(0.0, time.time() - began) if isinstance(began, (int, float)) else 0.0
+
+
 def _describe(note: dict[str, Any]) -> str:
-    minutes = (time.time() - note["started"]) / 60 if isinstance(note.get("started"), (int, float)) else None
-    return f"'{note.get('model', 'another model')}'" + (f", for {minutes:.0f} min" if minutes is not None else "")
+    return f"'{note.get('model', 'another model')}', for {_seconds(note) / 60:.0f} min"
 
 
 @contextmanager
@@ -217,14 +224,17 @@ def free_ram_gb() -> float | None:
 
 def status() -> dict[str, Any]:
     path = lock_path()
-    handle = _take(path)
+    try:
+        handle = _take(path)
+    except RuntimeError as exc:
+        return {"free_for_a_model": False, "error": str(exc), "running": None, "other_models": other_models(), "cards": cards(), "free_ram_gb": free_ram_gb()}
     if handle is not None:
         os.close(handle)
     note = _note(path) if handle is None else {}
     others = other_models()
     return {
         "free_for_a_model": handle is not None and not others,
-        "running": {"model": note.get("model", "unknown"), "seconds": round(time.time() - note.get("started", time.time()))}
+        "running": {"model": note.get("model", "unknown"), "seconds": round(_seconds(note))}
         if handle is None else None,
         "other_models": others,
         "cards": cards(),

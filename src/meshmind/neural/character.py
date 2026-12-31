@@ -141,7 +141,7 @@ def rig_mesh(mesh: Path, output: Path, *, seed: int = 12345, wait_seconds: float
         # no spaces, because its scripts do not quote the paths.
         copy = folder / f"mesh{mesh.suffix.lower()}"
         shutil.copyfile(mesh, copy)
-        if re.search(r"[^\w./\\:~-]", str(folder)):
+        if re.search(r"[^\w./\\:~-]", str(folder), re.ASCII):
             raise ValueError(f"The scripts of UniRig fail with spaces or accents in a path. Use another output folder: {output.parent}")
         words = {"input": copy.as_posix(), "folder": folder.as_posix(), "output": (folder / "rigged.glb").as_posix(), "seed": str(seed)}
         with gpu.turn("UniRig", wait_seconds):

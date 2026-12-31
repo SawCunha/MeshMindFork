@@ -97,8 +97,15 @@ def calls(command: str) -> list[list[str]]:
     found = []
     for words in parts:
         # Step over VAR=value, wrappers such as xvfb-run, and their options.
-        while words and re.match(r"\w+=|-|&$|(sudo|env|time|nohup|xvfb-run)$", words[0]):
+        while words and re.match(r"\w+=|-|&$|\d+[smh]?$|(sudo|env|time|nohup|nice|timeout|xvfb-run)$", words[0]):
             words = words[1:]
+        if words[:2] in (["conda", "run"], ["mamba", "run"], ["micromamba", "run"]):
+            words = words[2:]
+            while words and words[0].startswith("-"):
+                words = words[2 if words[0] in ("-n", "-p", "--name", "--prefix") else 1:]
+        if len(words) > 2 and program(words) in ("bash", "sh") and re.fullmatch(r"-\w*c", words[1]):
+            found += calls(words[2].strip("\"'"))
+            continue
         if words:
             found.append(words)
     return found
@@ -113,7 +120,9 @@ def opens_a_model(words: list[str]) -> bool:
     name, rest = program(words), words[1:]
     if name == "ollama":
         return rest[:1] == ["run"]
-    if not re.match(r"python|uv$|uvx$|kimodo|unirig|rembg", name) or {"meshmind", "pip", "--help", "-h"} & set(rest):
+    if name in ("bash", "sh"):
+        return bool(rest) and bool(re.search(r"generate_(skeleton|skin)\.sh$", rest[0]))
+    if not re.match(r"python|uv$|uvx$|kimodo|unirig|rembg", name) or {"meshmind", "pip", "pytest", "unittest", "--help", "-h"} & set(rest):
         return False
     script = next((w for w in rest if w.endswith(".py")), "")
     module = rest[rest.index("-m") + 1] if "-m" in rest[:-1] else ""
@@ -138,6 +147,9 @@ def guard(event: dict) -> dict | None:
         raised = [f"{k} from {before[k]} to {v}" for k, v in asked_limits(args).items() if v > before.get(k, v)]
         if raised:
             return ask("ask", f"This raises the triangles agreed for the asset: {', '.join(raised)}. Did the user agree?")
+        left_out = sorted(set(before) - set(asked_limits(args)))
+        if left_out:
+            return ask("deny", f"The triangles agreed for this asset are missing ({', '.join(f'{k}: {before[k]}' for k in left_out)}). Pass them again in tris_max and part_limits.")
     if tool == PREFIX + "blender_exec_python":
         return ask("ask", "This runs arbitrary Python inside Blender, outside the typed MeshMind tools.")
     if tool == PREFIX + "neural_generate_asset":

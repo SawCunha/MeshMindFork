@@ -45,6 +45,7 @@ class TestHooks(unittest.TestCase):
         self.assertEqual(self.decision("Edit", file_path="SM_X.glb.provenance.json"), "ask")
         self.assertEqual(self.decision("Bash", command="cd x && blender -b f.blend --python fix.py"), "ask")
         self.assertEqual(self.decision("Bash", command='"/opt/b 5/blender" --enable-autoexec f.blend'), "ask")
+        self.assertEqual(self.decision("Bash", command="timeout 9 blender -b -P x.py"), "ask")
         self.assertEqual(self.decision("Bash", command="A=1 xvfb-run -a blender -b -P x.py"), "ask")
         harmless = (
             "blender --version", "grep blender --python notes.md", "ls", "echo 'unclosed",
@@ -58,11 +59,14 @@ class TestHooks(unittest.TestCase):
 
     def test_a_model_outside_the_line_asks(self) -> None:
         for command in ("python scripts/inference_partcrafter.py --image x", "cd U && uv run python -m kimodo.scripts.generate 'walk'",
-                        ".venv/bin/python /opt/TRELLIS.2/app.py", "ollama run llama3", "kimodo_gen 'a man walks'", "rembg i a.png b.png"):
+                        ".venv/bin/python /opt/TRELLIS.2/app.py", "ollama run llama3", "kimodo_gen 'a man walks'", "rembg i a.png b.png",
+                        "bash launch/inference/generate_skeleton.sh --input a.glb", "conda run -n k kimodo_gen x",
+                        "timeout 60 python kimodo.py", "bash -c 'python run_kimodo.py'"):
             self.assertEqual(self.decision("Bash", command=command), "deny", command)
         for command in ("python -m meshmind gpu run --name Kimodo -- kimodo_gen x", "pip install unirig", "ollama list",
                         "python -m pip install kimodo", "git clone https://github.com/VAST-AI-Research/UniRig",
-                        "python report.py --title kimodo", "python inference.py --help"):
+                        "python report.py --title kimodo", "python inference.py --help",
+                        "python -m pytest tests/test_trellis.py", "bash install.sh", "timeout 5 ls"):
             self.assertIsNone(self.decision("Bash", command=command), command)
 
     def test_waiting_for_the_card_is_not_a_result(self) -> None:
@@ -101,6 +105,7 @@ class TestHooks(unittest.TestCase):
         self.assertIsNone(again(tris_max=9000, part_limits={"SK_Head": 2000, "SK_Tail": 500}))
         self.assertEqual(again(tris_max=12000), "ask")
         self.assertEqual(again(part_limits={"SK_Head": 3500}), "ask")
+        self.assertEqual(again(), "deny")  # leaving the limit out is another way to raise it
         self.assertIsNone(self.decision(MCP + "asset_validate", glb_path="other.glb", tris_max=12000))
         self.assertEqual(self.hook("finish"), {})
 

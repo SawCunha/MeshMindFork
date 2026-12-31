@@ -178,6 +178,45 @@ class TestSkeleton(CharacterCase):
             self.call("rig_rename_bones", names={"Tail01": "Head"})
 
 
+    def test_left_and_right_do_not_follow_a_sword(self) -> None:
+        self.python(BIPED + "\ntubes('SK_Sword', [((-.8,0,1.35),(-1.9,0,1.35),.03,.02)], .02)")
+        made = self.call("rig_create", chains=[EAR], landmarks={n: [0, 0, z] for n, z in (("hips", .95), ("chest", 1.2), ("neck", 1.42), ("head", 1.5), ("head_top", 1.7))}, rigid={"SK_Sword": "Hand_R"})
+        self.python(
+            "b = next(o for o in bpy.data.objects if o.type == 'ARMATURE').data.bones\n"
+            "for n in ('UpperLeg', 'LowerArm', 'Ear'):\n"
+            "    assert abs(b[n + '_L'].head_local.x + b[n + '_R'].head_local.x) < 1e-4, (n, b[n + '_R'].head_local.x)"
+        )
+        self.assertEqual(made["weights"]["SK_Sword"]["method"], "rigid to Hand_R")
+
+    def test_a_body_split_along_its_uv_seams(self) -> None:
+        self.python(BIPED)
+        self.call("uv_unwrap_and_pack")
+        glb = str(self.dir / "seams.glb")
+        self.call("asset_export", output_path=glb)
+        self.blend, self.started = str(self.dir / "again.blend"), False
+        self.call("scene_import_mesh", path=glb, name="SK_Fox")
+        self.call("rig_create", chains=[TAIL])
+        self.python(  # both sides of a seam have the same weights
+            "o = bpy.data.objects['SK_Fox']; seen = {}; shared = 0\n"
+            "for v in o.data.vertices:\n"
+            "    w = sorted((g.group, round(g.weight, 3)) for g in v.groups); k = tuple(round(x, 5) for x in v.co)\n"
+            "    shared += k in seen; assert seen.setdefault(k, w) == w\n"
+            "assert shared > 50"
+        )
+        self.call("garment_from_body", body="SK_Fox", name="SK_Fox_Shirt", bones=["Spine", "Chest", "Shoulder", "UpperArm"], offset_m=0.02)
+        self.python(
+            "import bmesh, numpy as np\n"
+            "bm = bmesh.new(); bm.from_mesh(bpy.data.objects['SK_Fox_Shirt'].data); left = set(bm.verts); parts = 0\n"
+            "while left:\n"
+            "    parts += 1; todo = [left.pop()]\n"
+            "    while todo:\n"
+            "        for e in todo.pop().link_edges:\n"
+            "            for v in e.verts:\n"
+            "                if v in left: left.remove(v); todo.append(v)\n"
+            "assert parts == 1, parts"
+        )
+
+
 class TestClothesAndFur(CharacterCase):
     def shirt(self, **options: object) -> dict:
         args = {"body": "SK_Fox", "name": "SK_Fox_Shirt", "bones": ["Spine", "Chest", "Shoulder", "UpperArm"], "offset_m": 0.02, **options}
@@ -214,6 +253,22 @@ class TestClothesAndFur(CharacterCase):
         self.assertNotIn("GEO_NON_MANIFOLD", [i["code"] for i in gate["issues"]])
         parts = gate["metrics"]["triangles_by_part"]
         self.assertEqual(gate["metrics"]["total_triangles"], parts["SK_Fox"] + parts["SK_Fox_Shirt"])
+
+    def test_skin_beside_the_cloth_is_not_under_it(self) -> None:
+        self.fox()
+        self.python(TUBES + "tubes('SK_Post', [((.6,-.13,.9),(.6,-.13,1.7),.05,.05)], .02)")  # near the arm, not over it
+        with self.assertRaisesRegex(RuntimeError, "hides nothing"):
+            self.call("body_hide_covered", body="SK_Fox", garments=["SK_Post"], margin_faces=1)
+
+    def test_order_of_the_steps_is_told(self) -> None:
+        self.fox()
+        self.shirt()
+        self.call("body_hide_covered", body="SK_Fox", garments=["SK_Fox_Shirt"])
+        with self.assertRaisesRegex(RuntimeError, "already cut by body_hide_covered"):
+            self.shirt(name="SK_Coat")
+        self.call("mesh_generate_lods", object_name="SK_Fox", ratios=[1, 0.5])
+        with self.assertRaisesRegex(RuntimeError, "already has LODs"):
+            self.call("body_hide_covered", body="SK_Fox", garments=["SK_Fox_Shirt"], hidden_name="SK_Other")
 
     def test_cloth_stays_out_of_the_skin(self) -> None:
         self.fox()
@@ -319,6 +374,52 @@ class TestClips(CharacterCase):
         self.report()
         return json.loads((self.dir / "out.glb.provenance.json").read_text())
 
+    def test_license_goes_with_the_clip(self) -> None:
+        self.fox()
+        clip = self.dir / "nc.bvh"
+        clip.write_text(bvh([{}, {"LeftArm": (20, 0, 0)}, {}], [(0, 200, 0)] * 3))
+        self.call("clip_import", path=str(clip), name="Move", license_id="CC BY-NC 4.0")
+        self.python(TUBES + "tubes('SK_Scarf', [((-.12,-.02,1.42),(.12,-.02,1.42),.05,.05)], .02)")
+        self.call("rig_transfer_weights", body="SK_Fox", object_names=["SK_Scarf"])
+        record = lambda: json.loads((self.dir / "s.glb.provenance.json").read_text())  # noqa: E731
+        self.call("asset_export", output_path=str(self.dir / "s.glb"), object_names=["SK_Scarf"])
+        self.assertFalse(record()["commercial_safe"])
+        self.assertEqual(record()["sources"][0]["file"], "nc.bvh")
+        self.call("clip_import", path=str(clip), name="Move", license_id="own-work")
+        self.call("asset_export", output_path=str(self.dir / "s.glb"), object_names=["SK_Scarf"])
+        self.assertTrue(record()["commercial_safe"])
+
+    def test_clips_do_not_disturb_each_other(self) -> None:
+        self.fox()
+        self.call("clip_create", name="Wag", loop=True, keys=[{"time": 0, "turns": {"Tail01": [0, 0, 30]}}, {"time": 0.25}, {"time": 0.5}])
+        self.call("clip_create", name="Crouch", keys=[{"time": 0, "moves": {"Hips": [0, 0, -0.4]}}, {"time": 1, "moves": {"Hips": [0, 0, -0.4]}}])
+        self.assertAlmostEqual(self.bone("Wag", 5, "Hips", "pb.head")[2], 0.93, delta=0.06)
+        self.assertEqual({c["name"]: c["seconds"] for c in self.report()["clips"]}, {"Wag": 0.5, "Crouch": 1.0})
+        self.call("rig_rename_bones", names={"Tail01": "Rabo01"})
+        for clip in ("Wag", "Crouch"):
+            self.python(f"paths = {{c.data_path for l in bpy.data.actions['{clip}'].layers for s in l.strips for b in s.channelbags for c in b.fcurves}}\nassert any('Rabo01' in p for p in paths) and not any('Tail01' in p for p in paths)")
+        # An FBX at 60 frames a second leaves the clips that were here as they were.
+        self.python("bpy.context.scene.render.fps = 60")
+        fbx = str(self.dir / "c.fbx")
+        self.call("asset_export", output_path=fbx)
+        self.python("bpy.context.scene.render.fps = 24")
+        made = self.call("clip_import", path=fbx, name="From", source_clip="Crouch")
+        self.assertAlmostEqual(made["seconds"], 0.4, delta=0.06)
+        self.assertEqual({c["name"]: c["seconds"] for c in self.report()["clips"]}["Crouch"], 1.0)
+
+    def test_same_skeleton_keeps_tail_and_fingers(self) -> None:
+        self.python(BIPED)
+        finger = {"name": "Index", "points": [[0.7, 0, 1.35], [0.78, 0, 1.35]], "bones": 3, "parent": "Hand_L", "mirror": True}
+        self.call("rig_create", chains=[TAIL, finger])
+        self.call("clip_create", name="Tail", keys=[{"time": 0}, {"time": 1, "turns": {"Tail01": [0, 0, 60], "Index02_L": [0, 40, 0]}}])
+        glb = str(self.dir / "tail.glb")
+        self.call("asset_export", output_path=glb)
+        made = self.call("clip_import", path=glb, name="Copy")
+        self.assertEqual((made["mapped_bones"]["Index02_L"], made["mapped_bones"]["Tail03"], made["follow_through"]), ("Index02_L", "Tail03", []))
+        for bone in ("Tail02", "Index03_L"):
+            for a, b in zip(self.bone("Copy", 25, bone), self.bone("Tail", 25, bone)):
+                self.assertAlmostEqual(a, b, delta=0.03, msg=bone)
+
     def test_loop_in_place(self) -> None:
         self.fox()
         clip = self.dir / "run.bvh"
@@ -352,6 +453,31 @@ class TestMovingParts(PipelineCase):
         self.assertEqual([c["name"] for c in report["clips"]], ["Open"])
         sheet = self.call("clip_preview", clip="Open", output_dir=str(self.dir / "c"), frames=2, resolution=[32, 32])
         self.assertEqual(len(sheet["images"]), 2)
+
+    def curves(self, name: str) -> list[list]:
+        from meshmind.blender_bridge import BlenderBridge
+        from meshmind.security import ExecutionPolicy
+
+        code = (
+            "a = bpy.data.actions['Open']\nresult = __import__('json').dumps([[c.data_path, c.array_index] + [round(k.co.y, 3) for k in c.keyframe_points]"
+            f" for s in a.slots if s.name_display == '{name}' for l in a.layers for t in l.strips for c in t.channelbag(s).fcurves])"
+        )
+        done = BlenderBridge(policy=ExecutionPolicy(True)).run("blender_exec_python", {"code": code, "blend_in": self.blend})
+        self.assertTrue(done.ok, done.error)
+        found = json.loads(done.data["result"])
+        return [c for c in found if len(set(c[2:])) > 1]
+
+    def test_changing_a_joint_and_its_parent(self) -> None:
+        self.box("SM_Cabinet", [1, 0.6, 1], [0, 0, 0.5])
+        self.box("SM_Drawer", [0.8, 0.5, 0.2], [0, 0, 0.5])
+        self.call("part_set_joint", object_name="SM_Drawer", parent="SM_Cabinet", type="hinge", axis="x", max=90, clip="Open")
+        self.call("part_set_joint", object_name="SM_Drawer", parent="SM_Cabinet", type="slide", axis="y", min=-0.4, clip="Open")
+        self.assertEqual(self.curves("SM_Drawer"), [["location", 1, -0.4, 0.0]])  # nothing left of the hinge
+        self.call("part_set_joint", object_name="SM_Cabinet", type="hinge", axis="z", max=90, pivot="min_x max_y")
+        self.assertEqual(self.curves("SM_Drawer"), [["location", 1, -0.7, -0.3]])  # the same place in the world
+        self.python("bpy.data.objects['SM_Cabinet'].scale = (2, 1, 1)")
+        with self.assertRaisesRegex(RuntimeError, "wrong axis"):
+            self.call("part_set_joint", object_name="SM_Drawer", parent="SM_Cabinet", type="slide", axis="x", max=1)
 
     def test_wrong_joints_say_why(self) -> None:
         self.box("SM_A", [1, 1, 1], [0, 0, 0])
@@ -396,6 +522,15 @@ class TestCharacterModels(unittest.TestCase):
         self.assertEqual([Path(c.split()[0]).name for c in calls], ["generate_skeleton.sh", "generate_skin.sh", "merge.sh"])
         sources = json.loads((self.dir / "o.glb.sources.json").read_text())["sources"]
         self.assertEqual([s["kind"] for s in sources], ["neural", "external"])  # whose mesh it was is not known
+
+    def test_a_license_does_not_get_lost_on_the_way(self) -> None:
+        from meshmind.provenance import sha256_file
+
+        record = {"asset_sha256": sha256_file(self.mesh), "license": "CC BY-NC 4.0", "commercial_safe": False, "sources": [{"kind": "texture", "file": "t.png", "license": "CC0"}]}
+        (self.dir / "a.glb.provenance.json").write_text(json.dumps(record))
+        self.server.call_tool("neural_rig_mesh", {"mesh_path": str(self.mesh), "output_path": str(self.dir / "o.glb")})
+        sources = json.loads((self.dir / "o.glb.sources.json").read_text())["sources"]
+        self.assertEqual(sources[-1], {"kind": "external", "file": "a.glb", "license": "CC BY-NC 4.0"})
 
     def test_a_step_that_writes_nothing_is_an_error(self) -> None:
         (self.dir / "UniRig/launch/inference/generate_skin.sh").write_text("echo CUDA out of memory; exit 0\n")

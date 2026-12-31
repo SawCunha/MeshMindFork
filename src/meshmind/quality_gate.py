@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import re
+import struct
 from pathlib import Path
 from typing import Any
 
@@ -442,7 +443,7 @@ def validate_scene_report(
                         message=f"GLB requires extensions: {', '.join(glb.extensions_required)}.",
                     )
                 )
-        except (OSError, GltfFormatError) as exc:
+        except (OSError, GltfFormatError, ValueError, LookupError, TypeError, struct.error) as exc:
             issues.append(
                 ValidationIssue(
                     code="GLTF_INVALID",

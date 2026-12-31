@@ -402,7 +402,7 @@ def op_scene_import_mesh(params: dict[str, Any]) -> dict[str, Any]:
     if not src.is_file():
         raise FileNotFoundError(f"Mesh file not found: {src}")
     suffix = src.suffix.lower()
-    before = set(bpy.data.objects.keys())
+    before, actions = set(bpy.data.objects.keys()), set(bpy.data.actions.keys())
     if suffix in {".glb", ".gltf"}:
         # The importer would add an icosphere mesh to draw the bones with.
         options = bpy.ops.import_scene.gltf.get_rna_type().properties
@@ -426,8 +426,9 @@ def op_scene_import_mesh(params: dict[str, Any]) -> dict[str, Any]:
     source = {"kind": str(params.get("source_kind", "external")), "file": src.name}
     if params.get("script_sha256"):
         source["script_sha256"] = str(params["script_sha256"])
-    for obj in meshes:
-        _set_sources(obj, params.get("sources") or [source])
+    made = [a for a in bpy.data.actions if a.name not in actions]
+    for item in [*meshes, *(o for o in imported if o.type == "ARMATURE"), *made]:
+        _set_sources(item, params.get("sources") or [source])
     names = [o.name for o in imported]
     warnings: list[str] = []
     if params.get("normalize_on_import", False):
@@ -1919,6 +1920,10 @@ def op_asset_export(params: dict[str, Any]) -> dict[str, Any]:
         apply_modifiers = False
         warnings.append("Modifiers were not applied, because that would drop the shape keys.")
 
+    for name in wanted:
+        # Whatever a clip does not move stays at rest, and not where another clip left it.
+        for bone in bpy.data.objects[name].pose.bones if bpy.data.objects[name].type == "ARMATURE" else ():
+            bone.matrix_basis = Matrix.Identity(4)
     _play_part_clips([bpy.data.objects[n] for n in wanted])
     out_path.parent.mkdir(parents=True, exist_ok=True)
     if fmt == "glb":
@@ -1928,6 +1933,8 @@ def op_asset_export(params: dict[str, Any]) -> dict[str, Any]:
             export_yup=bool(params.get("y_up", True)),
             export_apply=apply_modifiers,
             use_selection=True,
+            # The clips are written from frame 1: a loop would stop for that frame at each turn.
+            export_anim_slide_to_zero=True,
         )
     else:
         bpy.ops.export_scene.fbx(
@@ -1938,6 +1945,7 @@ def op_asset_export(params: dict[str, Any]) -> dict[str, Any]:
             apply_scale_options="FBX_SCALE_ALL",
             axis_forward="-Z",
             axis_up="Y",
+            add_leaf_bones=False,
             path_mode="COPY",
             embed_textures=True,
         )
@@ -1945,7 +1953,10 @@ def op_asset_export(params: dict[str, Any]) -> dict[str, Any]:
             warnings.append(
                 "FBX carries base color and normal only: deliver the _ORM texture file with it."
             )
-    sources = {json.dumps(x, sort_keys=True) for o in meshes for x in _get_sources(o)}
+    written = [bpy.data.objects[n] for n in wanted]
+    rigs = [o for o in written if o.type == "ARMATURE"]
+    clips = [a for a in bpy.data.actions if rigs or any(s.name_display == o.name for s in a.slots for o in written)]
+    sources = {json.dumps(x, sort_keys=True) for item in [*meshes, *rigs, *clips] for x in _get_sources(item)}
     return {
         "exported_path": str(out_path),
         "format": fmt,

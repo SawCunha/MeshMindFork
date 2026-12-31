@@ -147,6 +147,18 @@ class TestOneModelAtATime(unittest.TestCase):
         self.assertIn("2.9 of 8.0 GB", gpu.low_memory(18) or "")
         self.assertIsNone(gpu.low_memory(None))
 
+    def test_queue_that_cannot_be_written(self) -> None:
+        (self.dir / "file").touch()
+        with mock.patch.dict(os.environ, {"MESHMIND_GPU_LOCK": str(self.dir / "file" / "gpu.lock")}):
+            self.assertIn("MESHMIND_GPU_LOCK", gpu.status()["error"])
+            with self.assertRaisesRegex(RuntimeError, "MESHMIND_GPU_LOCK"), gpu.turn("X"):
+                pass
+
+    def test_junk_in_the_note(self) -> None:
+        with gpu.turn("X"):
+            (self.dir / "gpu.json").write_text('{"model": "X", "started": "yesterday"}')
+            self.assertEqual(gpu.status()["running"], {"model": "X", "seconds": 0})
+
     def test_the_tool(self) -> None:
         self.smi([])
         answer = MeshMindMCPServer().call_tool("gpu_status", {})
