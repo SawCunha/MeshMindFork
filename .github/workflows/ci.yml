@@ -5,6 +5,9 @@ on:
     branches: ["main"]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   unit-tests:
     runs-on: ubuntu-latest
@@ -16,9 +19,63 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Install test dependencies
+        run: pip install trimesh numpy scipy pillow pyyaml ruff
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
       - name: Check high-impact lint rules
+        run: ruff check src scripts tests package.py .agents --select UP035,F --output-format=concise
+
+  blender:
+    # Real Blender through the `bpy` wheel. Without it no geometry or bake fix has proof.
+    runs-on: ubuntu-latest
+    env:
+      BLENDER_BIN: ${{ github.workspace }}/tests/blender_shim.sh
+      MESHMIND_REQUIRE_BLENDER: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13" # the only version with a bpy 5.2 wheel
+      - name: Install Blender as a module
         run: |
-          pip install ruff
-          ruff check src --select UP035,F401 --output-format=concise
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgl1 libegl1 libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 libice6
+          pip install "bpy==5.2.6" trimesh numpy scipy
+      - name: Run pipeline tests
+        run: python -m unittest tests.test_pipeline tests.test_phase1 -v
+
+  installer:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Test the installer
+        run: uv run --no-project --python 3.13 python -m unittest tests.test_installer -v
+      - name: Install from this checkout (Linux and macOS)
+        if: runner.os != 'Windows'
+        run: |
+          mkdir "$RUNNER_TEMP/game"
+          MESHMIND_VERSAO=local sh install.sh "$RUNNER_TEMP/game" --para todos
+          uv run --no-project scripts/install_skills.py "$RUNNER_TEMP/game" --conferir
+          sh tests/test_checksum.sh
+      - name: Install from this checkout (Windows PowerShell 5.1)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $env:MESHMIND_VERSAO = "local"
+          $game = Join-Path $env:RUNNER_TEMP "game"
+          New-Item -ItemType Directory $game | Out-Null
+          .\install.ps1 $game --para todos
+          uv run --no-project scripts/install_skills.py $game --conferir
+      - name: Run the server outside the checkout
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: uvx --from "$GITHUB_WORKSPACE" meshmind profile games_pc
+      - name: Build the release package
+        shell: bash
+        run: uv run --no-project package.py

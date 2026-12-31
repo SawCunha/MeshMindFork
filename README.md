@@ -7,7 +7,7 @@
 ![Blender](https://img.shields.io/badge/Blender-5.2%20LTS-orange)
 ![MCP](https://img.shields.io/badge/interface-MCP-purple)
 
-> **Status do projeto:** **Fase 1 concluída** — núcleo MCP (`stdio`), perfil `games_pc`, segurança (`0600` + `HMAC-SHA256`, `--disable-autoexec`, `blender_exec_python` *opt-in*), `.provenance.json`, *Quality Gate* (`bmesh`/`trimesh`/`scipy`/`gltf-validator`), integração opcional **Sculta (`v0.6.0+`, MIT) → Blender**, *bake* Cycles/ORM, preview 4 vistas (`lit`/`clay`/`normals`/`culling_magenta`) e exportação `GLB`/`FBX` com verificação *round-trip*.
+> **Status do projeto:** **Fase 1 concluída** — núcleo MCP (`stdio`), perfil `games_pc`, segurança (`--disable-autoexec`, `blender_exec_python` *opt-in*), `.provenance.json`, *Quality Gate* (`bmesh`/`trimesh`/`scipy`/`gltf-validator`), integração opcional **Sculta (`v0.6.0+`, MIT) → Blender**, *bake* Cycles/ORM, preview 4 vistas (`lit`/`clay`/`normals`/`culling_magenta`) e exportação `GLB`/`FBX` com verificação *round-trip*.
 
 ---
 
@@ -31,7 +31,7 @@ O **MeshMind** adota uma **arquitetura híbrida** orquestrada por um servidor **
 
 ## Instalar
 
-Precisa só de **git** (o instalador cuida do `uv` e do Python `>= 3.11`). Abra o terminal **na pasta do projeto** e rode:
+Precisa do **[Blender 5.2 LTS](https://www.blender.org/download/lts/)** e do **git**. O **Node.js** é recomendado: roda o Sculta, que faz a forma e as prévias. O instalador cuida do `uv` e do Python. Abra o terminal **na pasta do projeto** e rode:
 
 **Linux e macOS**
 
@@ -51,9 +51,41 @@ Com opções (ex.: escolher agentes):
 curl -fsSL https://github.com/mateus-fraga/MeshMind/releases/latest/download/install.sh | sh -s -- --para claude,agy
 ```
 
-**Para atualizar, rode o mesmo comando.** Ele lembra as escolhas em `.meshmind-skills/install.json` e salva edições locais em `.meshmind-skills/previous/`.
+Entram no projeto 3 skills, 2 subagentes, 1 rule, os hooks do Claude Code e o servidor MCP. O que já era seu não é trocado.
+
+**Para atualizar, rode o mesmo comando.** Ele lembra as escolhas em `.meshmind-skills/install.json` e guarda em `.meshmind-skills/previous/` o que você editou.
 
 Outros jeitos e detalhes: [instalação em detalhe](docs/installation.md) · [opções do instalador](docs/installation.md#opções) · [fechar uma versão](docs/installation.md#como-fechar-uma-nova-versão) · [conectar MCP no Antigravity](examples/mcp_config.json)
+
+---
+
+## Como usar
+
+Peça com as suas palavras, por exemplo: *"faz uma mesa de centro de madeira e metal pro meu jogo na Unity"*.
+
+```mermaid
+flowchart LR
+    A[Pedido] --> B[Briefing:<br>até 3 perguntas]
+    B --> C[Prévia da forma<br>no Sculta, em segundos]
+    C --> D{Você aprova?}
+    D -- muda --> C
+    D -- sim --> E[UV e texturas<br>no Blender]
+    E --> F{Você aprova<br>o material?}
+    F -- muda --> E
+    F -- sim --> G[LODs, exportação<br>e Quality Gate]
+    G --> H[GLB ou FBX +<br>relatório]
+```
+
+Se preferir sem paradas, diga "pode fazer direto".
+
+| | Nome | Para quê |
+| :-- | :-- | :-- |
+| Skill | `blender-pipeline-games-pc` | Criar, consertar, texturizar, validar e exportar um prop |
+| Skill | `unity-asset-export` | Levar o asset para a Unity: LOD Group, Mask Map, lightmap, Avatar |
+| Skill | `rigging-qa-blender` | Conferir à mão um rig de personagem |
+| Subagente | `asset-reviewer` | Olha as imagens sem ter feito o asset e aponta defeitos. Não corrige |
+| Subagente | `asset-finisher` | Leva a forma aprovada até o arquivo final |
+| Hooks | Claude Code | Perguntam antes de script solto no Blender e cobram o Quality Gate do que foi exportado |
 
 ---
 
