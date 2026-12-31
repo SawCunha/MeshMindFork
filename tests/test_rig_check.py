@@ -200,5 +200,28 @@ class TestAgreedBudget(unittest.TestCase):
         self.assertEqual(report.metrics["budget_source"], "agreed")
 
 
+class TestManyPieces(unittest.TestCase):
+    def test_fur_is_not_taken_apart(self) -> None:
+        try:
+            import trimesh
+        except ImportError:
+            self.skipTest("trimesh is not installed")
+        from meshmind.geometry_qa import detect_floaters
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "fur.glb"
+            boxes = [trimesh.creation.box((0.1, 0.1, 0.1), trimesh.transformations.translation_matrix((i, 0, 0))) for i in range(210)]
+            trimesh.util.concatenate(boxes).export(path)
+            report = detect_floaters(path)
+        self.assertEqual(report.component_count, 210)
+        self.assertIn("210 loose pieces", report.error)
+
+    def test_limits_only_of_what_was_asked(self) -> None:
+        from meshmind.mcp_server import MeshMindMCPServer
+
+        limits = {"SK_Fox": 9000, "SK_Coat": 5000}
+        self.assertEqual(MeshMindMCPServer._limits_of({"object_names": ["SK_Fox_LOD0"], "part_limits": limits}), {"SK_Fox": 9000})
+        self.assertEqual(MeshMindMCPServer._limits_of({"part_limits": limits}), limits)
+
 if __name__ == "__main__":
     unittest.main()

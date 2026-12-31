@@ -40,6 +40,7 @@ from ops_games_pc import (  # type: ignore[import-not-found]
 
 MAX_BONES = 4
 TEMPLATES = ("biped", "quadruped", "bird", "chains")
+SNOUT = "MeshMind_Snout"  # only while the weights are made
 JOINT_PROP = "meshmind_joint"
 GARMENT_PROP = "meshmind_garment"
 
@@ -517,6 +518,43 @@ def _weigh(obj: Any, armature: Any) -> dict[str, Any]:
     return {"method": method, "vertices": len(points), "filled_from_neighbors": int((~known).sum())}
 
 
+def _snout_of(points: Any, bones: list[tuple]) -> tuple[Vector, Vector] | None:
+    """The line of a long snout, or None. The bone of an upright head goes up, so the jaw is nearer to the neck."""
+    head = next((b for b in bones if b[0] == "Head"), None)
+    if head is None or not any(b[0] == "Neck" for b in bones):
+        return None
+    _, _, low, high = head
+    size = (high - low).length
+    if abs((high - low).normalized().z) < 0.7:
+        return None
+    here = points[(np.abs(points[:, 0] - low.x) < size * 0.6) & (points[:, 2] > low.z - size * 0.4) & (points[:, 2] < high.z)]
+    if not len(here) or low.y - here[:, 1].min() < size * 0.7:  # a nose is not a snout
+        return None
+    front = float(here[:, 1].min())
+    tip = here[here[:, 1] < front + size * 0.15].mean(axis=0)
+    return Vector((low.x, low.y - (low.y - front) * 0.2, max(low.z, float(tip[2])))), Vector((low.x, front + (low.y - front) * 0.08, float(tip[2])))
+
+
+def _give_to_head(armature: Any, meshes: list[Any]) -> None:
+    """The snout was only there for the weights: they go to the head, and the bone goes away."""
+    for obj in meshes:
+        if obj.vertex_groups.get(SNOUT) is None:
+            continue
+        names = [b.name for b in armature.data.bones if b.use_deform]
+        weights = _read_weights(obj, names)
+        weights[:, names.index("Head")] += weights[:, names.index(SNOUT)]
+        weights[:, names.index(SNOUT)] = 0.0
+        _write_weights(obj, names, weights)
+        if (left := obj.vertex_groups.get(SNOUT)) is not None:
+            obj.vertex_groups.remove(left)
+    _ensure_single_selection(armature)
+    bpy.ops.object.mode_set(mode="EDIT")
+    try:
+        armature.data.edit_bones.remove(armature.data.edit_bones[SNOUT])
+    finally:
+        bpy.ops.object.mode_set(mode="OBJECT")
+
+
 def _moves_bones(action: Any) -> bool:
     return any(c.data_path.startswith("pose.") for layer in action.layers for strip in layer.strips for bag in strip.channelbags for c in bag.fcurves)
 
@@ -537,6 +575,9 @@ def op_rig_create(params: dict[str, Any]) -> dict[str, Any]:
     points = np.concatenate([_world_vertices(o) for o in meshes])
     marks, guessed = _all_landmarks(params, template, points)
     bones = _bones_of(template, marks) + _chain_bones(chains, _center(points, params.get("landmarks")))
+    snout = _snout_of(points, bones)
+    if snout:
+        bones.append((SNOUT, "Head", *snout))
     seen = {"Root"}
     for bone, parent, head, tail in bones:
         if bone in seen:
@@ -596,6 +637,8 @@ def op_rig_create(params: dict[str, Any]) -> dict[str, Any]:
             report[obj.name] = {"method": f"rigid to {rigid[obj.name]}", "vertices": len(weights), "filled_from_neighbors": 0}
         else:
             report[obj.name] = _automatic_weights(obj, armature)
+    if snout:
+        _give_to_head(armature, meshes)
     _save_blend(params.get("blend_out"))
     warnings = []
     if dropped:
@@ -759,6 +802,94 @@ def _push_out(points: Any, tree: BVHTree, gap: float) -> tuple[Any, int]:
     return out, moved
 
 
+def _bone_field(bm: Any, obj: Any, bones: set[str], smooth: int = 0) -> Any:
+    """For each vertex, how much it belongs to these bones, less a half: zero is the line between in and out."""
+    bm.verts.index_update()
+    layer = bm.verts.layers.deform.active
+    if layer is None:
+        return np.full(len(bm.verts), -0.5)
+    chosen = {g.index for g in obj.vertex_groups if g.name in bones}
+    out = np.zeros(len(bm.verts))
+    for v in bm.verts:
+        weights = v[layer]
+        total = sum(weights.values())
+        out[v.index] = (sum(w for g, w in weights.items() if g in chosen) / total if total else 0.0) - 0.5
+    if smooth and len(bm.edges):
+        edges = np.array([[e.verts[0].index, e.verts[1].index] for e in bm.edges])
+        out = _smooth(out[:, None], edges, smooth)[:, 0]
+    return out
+
+
+def _cut_fields(bm: Any, obj: Any, armature: Any, cut: dict[str, Any], center: float) -> list[Any]:
+    """Above zero stays. Each is measured on the vertices as they are when it is asked for."""
+    bm.verts.index_update()
+    spots = lambda: np.array([obj.matrix_world @ v.co for v in bm.verts])  # noqa: E731
+
+    if cut.get("bone"):
+        at = float(cut.get("at", 0.5))
+
+        def across(name: str) -> Any:
+            bone = armature.data.bones[name]
+            head, tail = armature.matrix_world @ bone.head_local, armature.matrix_world @ bone.tail_local
+            along = np.array((tail - head).normalized())
+            left = at * (tail - head).length - (spots() - np.array(head)) @ along
+            limb = _bone_field(bm, obj, {name, *(b.name for b in bone.children_recursive)})
+            return np.where(limb > 0, left, np.abs(left) + 0.01)  # the plane only cuts this limb
+
+        fields = [lambda n=n: across(n) for n in sorted(_bone_family(armature, [str(cut["bone"])]))]
+    else:
+        axis = "xyz".index(str(cut["axis"]).lower())
+        sides = [(1, center), (-1, center)] if cut.get("both_sides") else [(1, 0.0)]
+        fields = []
+        for side, zero in sides:
+            if cut.get("max") is not None:
+                fields.append(lambda side=side, zero=zero: float(cut["max"]) - side * (spots()[:, axis] - zero))
+        if cut.get("min") is not None:
+            if cut.get("both_sides"):
+                fields.append(lambda: np.abs(spots()[:, axis] - center) - float(cut["min"]))
+            else:
+                fields.append(lambda: spots()[:, axis] - float(cut["min"]))
+        if not fields:
+            raise ValueError("A cut needs min or max with axis, or a bone with at.")
+    return fields
+
+
+def _clip(bm: Any, field: Any) -> None:
+    """Cut the mesh along the line where the field is zero, through the faces, and keep what is above.
+
+    Taking whole faces out instead would leave a hem like a torn edge.
+    """
+    bm.verts.index_update()
+    values = field() if callable(field) else field
+    if not len(values):
+        return
+    scale = max(float(np.abs(values).max()), 1e-9)
+    layer = bm.verts.layers.float.new("meshmind_clip")
+    for v in bm.verts:
+        v[layer] = float(values[v.index]) / scale
+    for e in list(bm.edges):
+        a, b = e.verts
+        if a[layer] * b[layer] >= 0:
+            continue
+        share = a[layer] / (a[layer] - b[layer])
+        if share < 0.15 or share > 0.85:
+            near, far, part = (a, b, share) if share < 0.5 else (b, a, 1 - share)
+            near.co = near.co.lerp(far.co, part)  # moved to the line, instead of a sliver of a face
+            near[layer] = 0.0
+    for e in list(bm.edges):
+        a, b = e.verts
+        if a[layer] * b[layer] < 0:
+            _, made = bmesh.utils.edge_split(e, a, a[layer] / (a[layer] - b[layer]))
+            made[layer] = 0.0
+    line = [v for v in bm.verts if abs(v[layer]) < 1e-7]
+    if line:
+        bmesh.ops.connect_verts(bm, verts=line)
+    out = [f for f in bm.faces if min(v[layer] for v in f.verts) < -1e-7]
+    bmesh.ops.delete(bm, geom=out, context="FACES")
+    bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 4])
+    bm.verts.layers.float.remove(layer)
+
+
 def op_garment_from_body(params: dict[str, Any]) -> dict[str, Any]:
     """A garment cut from the body, pushed outward and given an edge. It keeps the weights of the skin."""
     _load_or_reset_blend(params.get("blend_in"))
@@ -775,18 +906,6 @@ def op_garment_from_body(params: dict[str, Any]) -> dict[str, Any]:
     if not 0 < offset <= 0.5 or not 0 <= thick <= 0.1:
         raise ValueError("offset_m has to be from 0 to 0.5, and thickness_m from 0 to 0.1.")
     bones = _bone_family(armature, list(params["bones"]))
-    keep = _face_share(body, armature, bones) >= 0.5
-    centers = np.array([body.matrix_world @ p.center for p in body.data.polygons])
-    for cut in params.get("cuts") or []:
-        # A straight hem or cuff: everything of that side goes.
-        axis = "xyz".index(str(cut["axis"]).lower())
-        value = np.abs(centers[:, axis] - _middle_of(body, armature)) if cut.get("both_sides") else centers[:, axis]
-        if cut.get("min") is not None:
-            keep &= value >= float(cut["min"])
-        if cut.get("max") is not None:
-            keep &= value <= float(cut["max"])
-    if keep.sum() < 4:
-        raise ValueError("Nothing of the body is left with these bones and cuts.")
 
     obj = body.copy()
     obj.data = body.data.copy()
@@ -804,16 +923,20 @@ def op_garment_from_body(params: dict[str, Any]) -> dict[str, Any]:
     bm = bmesh.new()
     try:
         bm.from_mesh(obj.data)
-        bm.faces.ensure_lookup_table()
-        bmesh.ops.delete(bm, geom=[f for f in bm.faces if not keep[f.index]], context="FACES")
         # A body from a file is split along its UV seams: closed here, or each piece of cloth would go its own way.
         bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=_tiny(body))
+        _clip(bm, _bone_field(bm, obj, bones, smooth=8))
+        for cut in params.get("cuts") or []:
+            for field in _cut_fields(bm, obj, armature, cut, _middle_of(body, armature)):
+                _clip(bm, field)
+        if len(bm.faces) < 4:
+            raise ValueError("Nothing of the body is left with these bones and cuts.")
         # Teeth, eyes and crumbs of the cut are not cloth.
         bm.verts.index_update()
         links = np.array([[e.verts[0].index, e.verts[1].index] for e in bm.edges])
         label = _islands(len(bm.verts), links)
         count = np.bincount(label)
-        small = {int(i) for i in np.nonzero(count)[0] if count[i] < count.max() * 0.05}
+        small = {int(i) for i in np.nonzero(count)[0] if count[i] < count.max() * 0.15}
         bmesh.ops.delete(bm, geom=[v for v in bm.verts if int(label[v.index]) in small], context="VERTS")
         bm.to_mesh(obj.data)
     finally:
@@ -827,16 +950,16 @@ def op_garment_from_body(params: dict[str, Any]) -> dict[str, Any]:
         for a, b in zip(ring, ring[1:] + ring[:1]):
             uses[index[tuple(sorted((a, b)))]] += 1
     rim = edges[uses == 1]
+    inner = np.ones(len(points), dtype=bool)
     if len(rim):
-        # The cut follows the faces of the body in a zigzag: even it along the hem.
-        inner = np.ones(len(points), dtype=bool)
         inner[np.unique(rim)] = False
-        points = _smooth(points, rim, 12, fixed=inner)
+        points = _smooth(points, rim, 3, fixed=inner)
     turn = obj.matrix_world.to_3x3().inverted_safe().transposed()
     obj.data.update()
     normals = np.array([(turn @ v.normal).normalized() for v in obj.data.vertices])
     points = points + normals * (offset + thick)
-    points = _smooth(points, edges, int(params.get("loosen", 4)))
+    # The hem stays where it was asked for: smoothed with the rest, it would creep up.
+    points = _smooth(points, edges, int(params.get("loosen", 10)), fixed=~inner)
     points, _ = _push_out(points, tree, offset + thick)
     inverse = np.array(obj.matrix_world.inverted())
     local = points @ inverse[:3, :3].T + inverse[:3, 3]
@@ -968,6 +1091,16 @@ def op_fur_tufts(params: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("tris_max has to be at least 9, one tuft.")
     rng = np.random.default_rng(int(params.get("seed", 0)))
     share = _face_share(body, armature, _bone_family(armature, list(params["bones"])))
+    near = params.get("near") or []
+    middle = _middle_of(body, armature)
+    if near:
+        spots = np.array([body.matrix_world @ p.center for p in body.data.polygons])
+        inside = np.zeros(len(share), dtype=bool)
+        for ball in near:
+            for side in (1, -1) if ball.get("mirror", True) else (1,):
+                x, y, z = (float(v) for v in ball["center"])
+                inside |= np.linalg.norm(spots - [middle + (x - middle) * side, y, z], axis=1) <= float(ball["radius"])
+        share[~inside] = 0.0
     if params.get("avoid"):
         share[_covered(body, [_get_object(n) for n in params["avoid"]], 0.08)] = 0.0
     mesh = body.data
@@ -1008,17 +1141,17 @@ def op_fur_tufts(params: dict[str, Any]) -> dict[str, Any]:
     if len(chosen) * tuft_tris > limit:
         warnings.append(f"{len(chosen)} tufts would be {len(chosen) * tuft_tris} triangles: kept the {limit // tuft_tris} that fit in tris_max. Raise spacing_m for an even result.")
         chosen = chosen[: limit // tuft_tris]
-    made = []
+    made, soft = [], []
     for level, part in enumerate(levels):
         some = chosen[: max(1, round(len(chosen) * part))]
         grow = min(2.0, 1 / math.sqrt(part))  # fewer and larger, so that the outline holds
-        verts, faces, uvs, bind = [], [], [], []
+        verts, faces, uvs, bind, under = [], [], [], [], []
         for i in some:
             t = tris[pick[i]]
             normal = cross[pick[i]] / max(np.linalg.norm(cross[pick[i]]), 1e-12)
             mix = np.array([1 - u[i] - v[i], u[i], v[i]])
             weight = mix @ weights[list(t.vertices)]
-            flow = np.array(way, dtype=float) if way else sum(w * heads[n] / max(np.linalg.norm(heads[n]), 1e-9) for w, n in zip(weight, names) if w)
+            flow = np.array(way, dtype=float) * ([-1, 1, 1] if roots[i][0] < middle else [1, 1, 1]) if way else sum(w * heads[n] / max(np.linalg.norm(heads[n]), 1e-9) for w, n in zip(weight, names) if w)
             flow = flow - normal * float(flow @ normal)
             if np.linalg.norm(flow) < 1e-6:
                 flow = np.cross(normal, [1.0, 0.0, 0.0])
@@ -1040,6 +1173,7 @@ def op_fur_tufts(params: dict[str, Any]) -> dict[str, Any]:
                 at = sum(m * np.array(layer.uv[k].vector) for m, k in zip(mix, t.loops))
                 uvs += [at] * 21  # the corners of three quads and three triangles
             bind.append(weight)
+            under.append(normal)
         data = bpy.data.meshes.new(name)
         data.from_pydata([tuple(x) for x in verts], [], faces)
         data.validate()
@@ -1047,8 +1181,14 @@ def op_fur_tufts(params: dict[str, Any]) -> dict[str, Any]:
             own = data.uv_layers.new(name=layer.name)
             own.uv.foreach_set("vector", np.array(uvs, dtype=np.float32).ravel())
         data.polygons.foreach_set("use_smooth", [True] * len(data.polygons))
+        soft.append(np.array(under))
         if mesh.materials:
-            data.materials.append(mesh.materials[int(params.get("material_index", 0))])
+            of_each = [int(params["material_index"]) if params.get("material_index") is not None else mesh.polygons[tris[pick[i]].polygon_index].material_index for i in some]
+            used = sorted({min(max(m, 0), len(mesh.materials) - 1) for m in of_each})
+            for m in used:
+                data.materials.append(mesh.materials[m])
+            slots = [used.index(min(max(m, 0), len(mesh.materials) - 1)) for m in of_each]
+            data.polygons.foreach_set("material_index", np.repeat(slots, 6).astype(np.int32))
         obj = bpy.data.objects.new(f"{name}_LOD{level}" if len(levels) > 1 else name, data)
         bpy.context.collection.objects.link(obj)
         # Outward faces, whatever the turn of the skin under them.
@@ -1059,6 +1199,10 @@ def op_fur_tufts(params: dict[str, Any]) -> dict[str, Any]:
             bm.to_mesh(data)
         finally:
             bm.free()
+        # Lit mostly as the skin under it: with only its own faces, each tuft reads as a scale.
+        own_normals = np.array([v.normal for v in data.vertices])
+        mixed = np.repeat(soft[-1], 7, axis=0) * 0.75 + own_normals * 0.25
+        data.normals_split_custom_set_from_vertices([tuple(n / max(np.linalg.norm(n), 1e-9)) for n in mixed])
         _write_weights(obj, names, _limit(np.repeat(np.array(bind), 7, axis=0)))
         _bind(obj, armature)
         _set_sources(obj, _get_sources(body))
@@ -1205,10 +1349,15 @@ def op_rig_pose_test(params: dict[str, Any]) -> dict[str, Any]:
     bpy.context.view_layer.update()
     rest = {o.name: _posed(o) for o in meshes}
     size = max(float(np.ptp(np.concatenate(list(rest.values())), axis=0).max()), 1e-6)
-    faces = [tuple(p.vertices) for p in body.data.polygons] if body else []
+    # The skin that an outfit hides was cut from the body, and still says where the skin is.
+    skin = [body, *(o for o in meshes if HIDDEN_PROP in o and o is not body)] if body else []
+    garments = [g for g in garments if g not in skin]
+    starts = np.cumsum([0, *(len(rest[o.name]) for o in skin)])
+    faces = [tuple(int(v + start) for v in p.vertices) for o, start in zip(skin, starts) for p in o.data.polygons]
+    whole = lambda points: np.concatenate([points[o.name] for o in skin])  # noqa: E731
     depth = float(params.get("clip_depth_m", 0.002))
-    under = {g.name: _skin_under(rest[g.name], rest[body.name], faces) for g in garments}
-    before = {n: _sunk(rest[n], rest[body.name], faces, u, depth) for n, u in under.items()}
+    under = {g.name: _skin_under(rest[g.name], whole(rest), faces) for g in garments}
+    before = {n: _sunk(rest[n], whole(rest), faces, u, depth) for n, u in under.items()}
     out_dir = Path(params["output_dir"])
     images, report, skipped, warnings = [], [], [], []
     for pose in wanted:
@@ -1233,7 +1382,7 @@ def op_rig_pose_test(params: dict[str, Any]) -> dict[str, Any]:
                 entry["volume_change_percent"][obj.name] = round((_volume(now[obj.name], obj) / volume - 1) * 100, 1)
         if garments:
             entry["cloth_under_skin_percent"] = {
-                n: round(float((_sunk(now[n], now[body.name], faces, u, depth) & ~before[n]).mean() * 100), 2) for n, u in under.items()
+                n: round(float((_sunk(now[n], whole(now), faces, u, depth) & ~before[n]).mean() * 100), 2) for n, u in under.items()
             }
         for name, value in entry["stretched_edges_percent"].items():
             if value > 2:
@@ -1252,7 +1401,7 @@ def op_rig_pose_test(params: dict[str, Any]) -> dict[str, Any]:
         images += shown["images"]
         report.append(entry)
     return {
-        "poses": report, "skipped": skipped, "images": images,
+        "poses": report, "sheet_order": [r["pose"] for r in report], "skipped": skipped, "images": images,
         "contact_sheet": _contact_sheet(images, out_dir / "poses_sheet.png"), "warnings": warnings,
         "next": "Open the sheet. The numbers find a tear or a crossing; only looking finds a shoulder that bends in the wrong place.",
     }
@@ -1324,7 +1473,7 @@ def op_clip_create(params: dict[str, Any]) -> dict[str, Any]:
         _reset_pose(armature)
         order = {b.name: n for n, b in enumerate(armature.data.bones)}
         turns = []
-        for bone, degrees in (source.get("turns") or {}).items():
+        for bone, degrees in {**(params.get("base") or {}), **(source.get("turns") or {})}.items():
             found = _find_bones(armature, bone)
             if not found:
                 raise ValueError(f"No bone '{bone}'. The skeleton has: {', '.join(order)}")
@@ -1428,7 +1577,7 @@ def op_clip_import(params: dict[str, Any]) -> dict[str, Any]:
         for action in [a for a in bpy.data.actions if a not in kept and a.name != str(params["name"])]:
             bpy.data.actions.remove(action)
         bpy.data.orphans_purge(do_local_ids=True, do_linked_ids=True, do_recursive=True)
-    return _finish_clip(params, target, str(params["name"]), bool(params.get("loop", False)), warnings, **report)
+    return _finish_clip(params, target, str(params["name"]), bool(params.get("loop") or params.get("cycle")), warnings, **report)
 
 
 def _clip_name(action: Any) -> str:
@@ -1457,13 +1606,12 @@ def _retarget(params: dict[str, Any], source: Any, motion: Any, target: Any, rat
     pairs = {b.name: called[b.name.rsplit(":", 1)[-1]] for b in target.data.bones if b.use_deform and b.name.rsplit(":", 1)[-1] in called}
     for role, bones in target_roles.items():
         theirs = source_roles.get(role)
-        bones = [b for b in bones if b.name not in pairs]
-        if not theirs or not bones:
+        if not theirs:
             continue
         for i, bone in enumerate(bones):
             # Spines have other counts: spread them, ends with ends.
             pick = round(i * (len(theirs) - 1) / max(1, len(bones) - 1)) if len(bones) > 1 else len(theirs) - 1
-            pairs[bone.name] = theirs[pick].name
+            pairs.setdefault(bone.name, theirs[pick].name)
     for mine, theirs in names.items():
         if mine not in target.data.bones or theirs not in source.data.bones:
             raise ValueError(f"bone_map: '{mine}' has to be a bone of the character, and '{theirs}' one of the clip ({', '.join(b.name for b in source.data.bones)}).")
@@ -1480,6 +1628,11 @@ def _retarget(params: dict[str, Any], source: Any, motion: Any, target: Any, rat
     first, last = motion.frame_range
     scene.frame_set(int(first))  # the skeleton itself may move, and not only its bones
     bpy.context.view_layer.update()
+    begin, stop = float(params.get("start") or 0), params.get("end")
+    span = (last - first) * ratio / fps
+    if not 0 <= begin < span or (stop is not None and not begin < float(stop)):
+        raise ValueError(f"start and end are seconds of the clip, which has {span:.2f}.")
+    first, last = first + begin * fps / ratio, min(last, first + float(stop) * fps / ratio) if stop is not None else last
     steps = max(1, int(round((last - first) * ratio)))
     if steps > 5000:
         raise ValueError(f"The clip has {steps} frames. Pass a shorter one.")
@@ -1531,6 +1684,16 @@ def _retarget(params: dict[str, Any], source: Any, motion: Any, target: Any, rat
             places.append(back @ (source.matrix_world @ source.pose.bones[theirs_hips].head - rest_place) * size)
         else:
             places.append(Vector())
+    cycle = None
+    if params.get("straighten") or params.get("cycle"):
+        _straighten(turns, places, hips, t_rest, fps)
+    if params.get("cycle"):
+        loop = True
+        begin_at, length, error = _find_cycle(turns, hips, fps)
+        turns, places = turns[begin_at:begin_at + length + 1], places[begin_at:begin_at + length + 1]
+        steps, cycle = length, [round(begin + begin_at / fps, 2), round(begin + (begin_at + length) / fps, 2)]
+        if error > 8:
+            warnings.append(f"The best cycle does not close well ({error:.0f} degrees on average): it may not be a walk or a run.")
     travel = places[-1] - places[0]
     if in_place:
         places = [p - Vector((travel.x, travel.y, 0)) * (i / steps) - Vector((places[0].x, places[0].y, 0)) for i, p in enumerate(places)]
@@ -1605,8 +1768,56 @@ def _retarget(params: dict[str, Any], source: Any, motion: Any, target: Any, rat
     return {
         "mapped_bones": pairs, "follow_through": [m for m, _ in follow], "travel_m": [round(float(x), 3) for x in travel],
         # In place, the ground passes under the feet: sliding is right.
+        **({"cycle_seconds": cycle} if cycle else {}),
         "foot_slide_cm": None if in_place else _foot_slide(target, target_roles, steps, rest_low),
     }, warnings
+
+
+def _straighten(turns: list, places: list, hips: str | None, rest: dict[str, Quaternion], fps: float) -> None:
+    """A walk on a winding path, made to go straight ahead. The sway of each step stays."""
+    if hips is None:
+        return
+    front = [(frame[hips] @ rest[hips].inverted()) @ Vector((0, -1, 0)) for frame in turns]
+    heading = np.unwrap([math.atan2(v.x, -v.y) for v in front])
+    reach = max(1, int(fps * 0.6))
+    padded = np.pad(heading, reach, mode="edge")
+    calm = np.convolve(padded, np.ones(2 * reach + 1) / (2 * reach + 1), mode="valid")
+    where, before = places[0].copy(), places[0].copy()
+    for i, frame in enumerate(turns):
+        fix = Quaternion((0, 0, 1), -float(calm[i]))
+        step = fix @ (places[i] - before)
+        before = places[i].copy()
+        where = where + step
+        places[i] = Vector((where.x, where.y, places[i].z))
+        for name in frame:
+            frame[name] = fix @ frame[name]
+
+
+def _find_cycle(turns: list, hips: str | None, fps: float) -> tuple[int, int, float]:
+    """(first frame, frames, how far the ends are, in degrees) of the pair of steps that repeats best."""
+    limbs = [n for n in turns[0] if (bone_roles.role(n) or "").split("_", 1)[-1] in {"upper_leg", "lower_leg", "foot", "upper_arm", "lower_arm"}] or list(turns[0])
+    pose = np.array([[list(frame[n]) for n in limbs] for frame in turns])
+    short, long = int(fps * 0.5), min(int(fps * 2.2), len(turns) - 2)
+    if long <= short:
+        raise ValueError("The clip is too short for a cycle of steps: it needs more than half a second.")
+
+    def gap(a: int, b: int) -> float:
+        dots = np.clip(np.abs((pose[a] * pose[b]).sum(axis=1)), 0, 1)
+        return float(np.degrees(2 * np.arccos(dots)).mean())
+
+    found = [
+        (start, size, gap(start, start + size) + gap(start + 1, start + size + 1), gap(start, start + size // 2))
+        for start in range(len(turns) - short - 1) for size in range(short, min(long, len(turns) - 2 - start) + 1)
+    ]
+    # Half a cycle later the legs are swapped. Where they are not, the character is standing still.
+    widest = max((f[3] for f in found), default=0.0)
+    best = None
+    for start, size, ends, swing in found:
+        if swing > max(5.0, widest * 0.6) and (best is None or ends < best[2] - 0.2):
+            best = (start, size, ends)
+    if best is None:
+        raise ValueError("No repeated steps were found in this clip.")
+    return best[0], best[1], best[2] / 2
 
 
 def _facing(rig: Any, roles: dict[str, list[Any]]) -> Quaternion | None:
@@ -1819,8 +2030,11 @@ def _joint_clip(obj: Any, joint: dict[str, Any], name: str, seconds: float) -> N
     start = values[index]
     low = joint.get("min_m", math.radians(joint.get("min_deg", 0)))
     high = joint.get("max_m", math.radians(joint.get("max_deg", 0)))
+    # From where the part rests to its far end: a lid with limits from -100 to 0 opens, and does not close.
+    first = low if joint["type"] == "spin" else min(max(0.0, low), high)
+    end = high if joint["type"] == "spin" or abs(high - first) >= abs(low - first) else low
     for share, frame in ((0, 1), (0.5, (1 + last) / 2), (1, last)) if joint["type"] == "spin" else ((0, 1), (1, last)):
-        values[index] = start + low + (high - low) * share
+        values[index] = start + first + (end - first) * share
         obj.keyframe_insert(path, frame=frame)
     if joint["type"] == "spin":
         bag = next(b for layer in action.layers for strip in layer.strips for b in [strip.channelbag(slot)] if b)

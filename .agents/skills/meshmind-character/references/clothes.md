@@ -6,12 +6,16 @@
 
    | Piece | `bones` | `offset_m` |
    | :-- | :-- | :-- |
-   | T-shirt | Spine, Chest, Shoulder, UpperArm, with a cut in x | 0.008 |
-   | Trousers | Hips, UpperLeg, LowerLeg, with a cut in z above the ankle | 0.01 |
+   | T-shirt | UpperLeg, Hips, Spine, Chest, Neck, Shoulder, UpperArm. Cuts: z min at the hem, Neck at 0.25, UpperArm at 0.75 | 0.018 |
+   | Trousers | Spine, Hips, UpperLeg, LowerLeg. Cuts: z max at the waist, LowerLeg at 0.85 | 0.01 |
    | Glove | Hand, and the fingers | 0.004 |
-   | Coat over a shirt | As the shirt, plus Hips and LowerArm | 0.025, `loosen` 10, `layer` 2 |
+   | Coat over a shirt | As the shirt, plus LowerArm | 0.03, `loosen` 25, `layer` 2 |
 
    [proposal] for a character of 1.8 m.
+
+   - **Name one bone past each cut.** The cut is a straight edge; where the bones end, the edge follows the weights and comes out uneven. That is why the shirt lists `UpperLeg`.
+   - **Limbs and neck are cut by bone,** `{"bone": "Neck", "at": 0.25}`. In T-pose a cut in z at the neck also slices the top of the shoulders and leaves a hole there.
+   - A shirt over trousers goes a few centimeters below the waist, with an offset about 0.008 larger than theirs.
 2. `meshmind:rig_pose_test` with `body`. Skin through the cloth? A larger `offset_m`, or more of the skin hidden.
 3. A hole for the tail comes from leaving `Tail` out of `bones`. Look at its edge.
 4. What changes the outline is modeled after, by a person: collar, pockets, belt, big folds, a skirt. Seams and small wrinkles go in the normal map: `fabric.md`.
@@ -24,7 +28,7 @@ Because it comes from the body, it is as detailed as the body: a body of 9,000 t
 
 - **Every piece uses the same skeleton**, same names and same rest pose. Exporting a piece with a cut skeleton is the most common reason it does not follow the body.
 - **Layers:** skin, shirt, coat. A piece is made to go over the layer below it. Do not promise that any coat fits over any shirt: list the pairs that were looked at.
-- **Hide, do not shrink:** what is covered is turned off, with a strip left under the hem. `meshmind:body_hide_covered` makes `<body>_Hidden`: the game shows it when the outfit comes off. LODs keep the border closed.
+- **Hide, do not shrink:** what is covered is turned off, with a strip left under the hem. `meshmind:body_hide_covered` makes `<body>_Hidden`: the game shows it when the outfit comes off. Pieces that come off one by one need one call each, with its own `hidden_name`. LODs keep the border closed.
 - **Record** beside each file, for the programmer:
 
 ```json

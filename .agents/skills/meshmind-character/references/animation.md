@@ -33,7 +33,9 @@ The model was not run here, for lack of a video card. Movements that its authors
 - `foot_slide_cm`: how far a foot on the ground slips in one frame, at worst. Above 3, look at it. There is no foot IK here: the engine or a person corrects it.
 - `follow_through`: tail, ears and other chains swing behind the body. Turn it off when the engine has springs for them, or they swing twice.
 
-`in_place: true` when the code of the game moves the character. `loop: true` blends the end into the start: choose a clip whose ends are already close, such as whole steps of a walk.
+**One step out of a long recording:** `cycle: true` finds the two steps that repeat best, straightens the path and loops them. `start` and `end` cut a stretch, in seconds. Read the warning about how well it closes, and look at the clip: worked on a walk of 10 seconds and on a run before a jump. [measured]
+
+`foot_slide_cm` is empty with `in_place`, where the feet have to slide. `in_place: true` when the code of the game moves the character. `loop: true` blends the end into the start: choose a clip whose ends are already close, such as whole steps of a walk.
 
 Unity (Humanoid) and Unreal (IK Retargeter) do it inside the engine. When the game uses one of them, prefer that.
 
@@ -49,8 +51,11 @@ Correct by hand: arms that cross a wide body, hands that miss the muzzle, a tail
   {"name": "Idle", "loop": true, "keys": [
     {"time": 0, "turns": {"Tail01": [0, 0, 15]}},
     {"time": 1.2, "turns": {"Chest": [2, 0, 0], "Tail01": [0, 0, -15]}, "moves": {"Hips": [0, 0, -0.008]}},
-    {"time": 2.4}]}
+    {"time": 2.4}],
+   "base": {"UpperArm_L": [0, 65, 0], "UpperArm_R": [0, -65, 0]}}
   ```
+
+  `base` is in every key: here, the arms down for a character made in T-pose. Without it, an idle stands like a cross.
 
 - One action per clip, with a name: `Idle`, `Walk`, `Run_Fast`.
 - **Loops:** the last frame equals the first. `meshmind:rig_inspect` compares them for the names in `looping_clips`; without it, for names such as Idle, Walk and Run. A difference in the hips can be the character advancing: ask whether the game moves it (in place) or the clip does (root motion).

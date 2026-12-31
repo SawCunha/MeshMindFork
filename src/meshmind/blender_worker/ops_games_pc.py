@@ -892,10 +892,37 @@ def op_mesh_retopo(params: dict[str, Any]) -> dict[str, Any]:
         _ensure_single_selection(obj)
         bpy.ops.object.modifier_apply(modifier=mod.name)
     else:
-        raise ValueError(f"Unsupported retopo strategy: {strategy}")
+        raise ValueError(f"Unsupported retopo strategy: {strategy} (use decimate or voxel)")
     _save_blend(params.get("blend_out"))
     final_tris = sum(max(0, len(p.vertices) - 2) for p in obj.data.polygons)
     return {"object_name": obj.name, "strategy": strategy, "final_tris": final_tris}
+
+
+def _part_slots(name: str) -> list[tuple[Any, Any]]:
+    return [(a, s) for a in bpy.data.actions for s in a.slots if s.target_id_type == "OBJECT" and s.name_display == name]
+
+
+def _rename_part_clips(old: str, new: str) -> None:
+    """The clip of a rigid part finds it by name, and a part with levels has another name."""
+    if old != new:
+        for _, slot in _part_slots(old):
+            slot.name_display = new
+
+
+def _copy_part_clips(source: str, target: str) -> None:
+    for action, slot in _part_slots(target):
+        action.slots.remove(slot)
+    for action, slot in _part_slots(source):
+        copy = action.slots.new("OBJECT", target)
+        for strip in (s for layer in action.layers for s in layer.strips):
+            bag = strip.channelbag(slot)
+            for curve in bag.fcurves if bag else ():
+                made = strip.channelbag(copy, ensure=True).fcurves.new(curve.data_path, index=curve.array_index)
+                made.keyframe_points.add(len(curve.keyframe_points))
+                for key, old in zip(made.keyframe_points, curve.keyframe_points):
+                    key.co, key.interpolation = old.co, old.interpolation
+                    key.handle_left, key.handle_right = old.handle_left, old.handle_right
+                made.update()
 
 
 def _keep_border(obj: Any, mod: Any) -> str:
@@ -929,7 +956,9 @@ def op_mesh_generate_lods(params: dict[str, Any]) -> dict[str, Any]:
         )
     for old in [o for o in bpy.data.objects if LOD_SUFFIX_RE.sub("", o.name) == base and _lod_level(o.name)]:
         bpy.data.objects.remove(old)
+    before = obj.name
     obj.name = f"{base}_LOD0"
+    _rename_part_clips(before, obj.name)
     created = []
     for idx, ratio in enumerate(ratios):
         if idx == 0:
@@ -942,6 +971,7 @@ def op_mesh_generate_lods(params: dict[str, Any]) -> dict[str, Any]:
             level.data.name = f"{level.name}_Mesh"
             for collection in obj.users_collection:
                 collection.objects.link(level)
+            _copy_part_clips(obj.name, level.name)
             mod = level.modifiers.new(name=f"LOD{idx}_Decimate", type="DECIMATE")
             mod.ratio = max(0.05, min(1.0, ratio))
             keep = _keep_border(level, mod) if obj.get(OPEN_PROP) == "border" else None
@@ -1946,6 +1976,8 @@ def op_asset_export(params: dict[str, Any]) -> dict[str, Any]:
             axis_forward="-Z",
             axis_up="Y",
             add_leaf_bones=False,
+            # Without a skeleton, a clip belongs to its parts, and not to each object of the file.
+            bake_anim_use_all_actions=any(bpy.data.objects[n].type == "ARMATURE" for n in wanted),
             path_mode="COPY",
             embed_textures=True,
         )

@@ -96,18 +96,21 @@ TOOLS: tuple[tuple[str, str, dict[str, Any], list[str], bool], ...] = (
          "cuts": {
              "type": "array",
              "items": {"type": "object", "properties": {
-                 "axis": {"type": "string", "enum": ["x", "y", "z"]}, "min": NUMBER, "max": NUMBER, "both_sides": {"type": "boolean"}}, "required": ["axis"]},
-             "description": 'Where hems and cuffs end, in meters: {"axis": "x", "both_sides": true, "max": 0.36} is a short sleeve in T-pose.',
+                 "bone": TEXT, "at": NUMBER,
+                 "axis": {"type": "string", "enum": ["x", "y", "z"]}, "min": NUMBER, "max": NUMBER, "both_sides": {"type": "boolean"}}},
+             "description": 'Where hems and cuffs end, straight. Across a limb, on both sides: {"bone": "UpperArm", "at": 0.8} is a short '
+             'sleeve, {"bone": "LowerLeg", "at": 0.9} a trouser leg. Across the body, in meters: {"axis": "z", "min": 0.95} is a hem.',
          },
          "offset_m": {"type": "number", "default": 0.008, "description": "Gap to the skin: 0.005 tight, 0.015 loose, 0.03 a coat."},
-         "thickness_m": {"type": "number", "default": 0.003}, "loosen": {"type": "integer", "default": 4, "description": "More hides the muscles under it."},
+         "thickness_m": {"type": "number", "default": 0.003}, "loosen": {"type": "integer", "default": 10, "description": "More hides the muscles under it."},
          "layer": {"type": "integer", "default": 1}, "material_name": TEXT, "color": POINT},
         ["blend_in", "body", "name", "bones"], True,
     ),
     (
         "body_hide_covered",
         "Split the skin that an outfit covers into an object of its own, for the game to turn off with the outfit. Keeps a "
-        "strip near the hems, and the shading at the border. Run it on the final body, once per outfit file.",
+        "strip near the hems, and the shading at the border. Run it on the final body, once for each piece that comes off, with "
+        "its own hidden_name.",
         {**SCENE, "body": TEXT, "garments": NAMES, "hidden_name": TEXT, "reach_m": {"type": "number", "default": 0.08},
          "margin_faces": {"type": "integer", "default": 2}},
         ["blend_in", "body", "garments"], True,
@@ -118,10 +121,15 @@ TOOLS: tuple[tuple[str, str, dict[str, Any], list[str], bool], ...] = (
         "the color of the skin under the root. Makes its own LODs, with fewer and larger tufts.",
         {**SCENE, "body": TEXT, "name": TEXT, "bones": NAMES, "length_m": {"type": "number", "default": 0.05},
          "spacing_m": {"type": "number", "default": 0.02}, "width_m": NUMBER, "lift_deg": {"type": "number", "default": 30},
-         "direction": {**POINT, "description": "Default: along the bone, as fur grows."},
+         "direction": {**POINT, "description": "Default: along the bone, as fur grows. Given for the left side; the right one mirrors it."},
+         "near": {
+             "type": "array",
+             "items": {"type": "object", "properties": {"center": POINT, "radius": NUMBER, "mirror": {"type": "boolean", "default": True}}, "required": ["center", "radius"]},
+             "description": "Only inside these balls, for a part of what the bone covers: the cheeks, and not the whole Head.",
+         },
          "avoid": {**NAMES, "description": "Clothes: no fur under them."}, "tris_max": {"type": "integer", "default": 5000},
          "lods": {"type": "array", "items": {"type": "number"}, "description": "[1, 0.5, 0.25]"}, "seed": {"type": "integer", "default": 0},
-         "material_index": {"type": "integer", "default": 0}},
+         "material_index": {"type": "integer", "description": "Default: the material of the skin under each tuft."}},
         ["blend_in", "body", "name", "bones"], True,
     ),
     (
@@ -129,13 +137,14 @@ TOOLS: tuple[tuple[str, str, dict[str, Any], list[str], bool], ...] = (
         "Write a clip from a few poses, as turns of bones about the world axes. For idles, tails, ears, wings and simple "
         "movements of any creature. No AI.",
         {**SCENE, "armature": TEXT, "name": TEXT, "loop": {"type": "boolean", "default": False},
+         "base": {"type": "object", "additionalProperties": POINT, "description": 'Turns that every key has, unless it says another for that bone. Arms down from a T-pose: {"UpperArm_L": [0, 70, 0], "UpperArm_R": [0, -70, 0]}.'},
          "keys": {
              "type": "array", "minItems": 2,
              "items": {"type": "object", "properties": {
                  "time": {"type": "number", "description": "Seconds."},
                  "turns": {"type": "object", "additionalProperties": POINT, "description": 'Degrees about X, Y and Z: {"Tail01": [0, 0, 25]}. +X leans a standing body forward.'},
                  "moves": {"type": "object", "additionalProperties": POINT, "description": 'Meters: {"Hips": [0, 0, -0.02]}.'}}, "required": ["time"]},
-             "description": "A key without turns is the rest pose. With loop, the last key repeats the first."}},
+             "description": "A key without turns is the base, or the rest pose without one. With loop, the last key repeats the first."}},
         ["blend_in", "name", "keys"], True,
     ),
     (
@@ -144,6 +153,9 @@ TOOLS: tuple[tuple[str, str, dict[str, Any], list[str], bool], ...] = (
         "they are, scales the steps, and makes tail and ears follow late.",
         {**SCENE, "path": TEXT, "armature": TEXT, "name": TEXT, "source_clip": {**TEXT, "description": "When the file has several."},
          "loop": {"type": "boolean", "default": False},
+         "start": {"type": "number", "description": "Seconds: use only from here."}, "end": NUMBER,
+         "cycle": {"type": "boolean", "default": False, "description": "Find the two steps that repeat best in a long walk or run, straighten them and loop them."},
+         "straighten": {"type": "boolean", "default": False, "description": "Turn a winding path into a straight one."},
          "in_place": {"type": "boolean", "default": False, "description": "The game moves the character, not the clip."},
          "follow_through": {"type": "boolean", "default": True, "description": "Tail, ears and other chains swing. Turn it off when the engine has springs for them."},
          "bone_map": {"type": "object", "additionalProperties": TEXT, "description": "For names it does not recognize: your bone to theirs."},
@@ -164,9 +176,9 @@ TOOLS: tuple[tuple[str, str, dict[str, Any], list[str], bool], ...] = (
         "the axis and the limits for the programmer. Doors, lids, drawers, wheels, levers. Not for a mesh that bends.",
         {**SCENE, "object_name": TEXT, "parent": TEXT, "type": {"type": "string", "enum": ["hinge", "slide", "spin"]},
          "axis": {"type": "string", "enum": ["x", "y", "z"]},
-         "min": {"type": "number", "default": 0}, "max": {**NUMBER, "description": "Degrees for hinge, meters for slide. A negative min opens to the other side."},
+         "min": {"type": "number", "default": 0}, "max": {**NUMBER, "description": "Degrees for hinge, meters for slide. A lid hinged at the back opens with min -100, max 0 about x."},
          "pivot": {"description": 'A point [x, y, z] in meters, "center", or the sides of the part, such as "max_y min_z" for the back lower edge.'},
-         "clip": {**TEXT, "description": "Also write a clip from min to max. Parts with the same clip name move together."},
+         "clip": {**TEXT, "description": "Also write a clip, from where the part rests to its far limit. Parts with the same clip name move together."},
          "seconds": {"type": "number", "default": 1}},
         ["blend_in", "object_name", "type", "axis"], True,
     ),

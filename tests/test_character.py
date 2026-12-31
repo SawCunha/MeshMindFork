@@ -168,6 +168,16 @@ class TestSkeleton(CharacterCase):
         bad = self.call("rig_pose_test", output_dir=str(self.dir / "p"), resolution=[32, 32], poses=["elbows_bent"])
         self.assertIn("torn or crushed", " ".join(bad["warnings"]))
 
+    def test_a_snout_follows_the_head(self) -> None:
+        self.python(BIPED.replace("tubes('SK_Fox', limbs)", "limbs += [((0,-.1,1.58),(0,-.34,1.5),.06,.035)]\ntubes('SK_Fox', limbs, .02)"))
+        made = self.call("rig_create", name="RIG_Fox")
+        self.assertFalse([b for b in made["bones"] if "Snout" in b])
+        self.python(
+            "o = bpy.data.objects['SK_Fox']; names = {g.index: g.name for g in o.vertex_groups}; assert not any('Snout' in n for n in names.values())\n"
+            "tip = [v for v in o.data.vertices if v.co.y < -.22 and v.co.z > 1.3]; assert len(tip) > 20\n"
+            "low = min(sum(g.weight for g in v.groups if names[g.group] == 'Head') for v in tip); assert low > .8, low"
+        )
+
     def test_rename(self) -> None:
         self.fox()
         listed = self.call("rig_rename_bones", names={})
@@ -254,6 +264,22 @@ class TestClothesAndFur(CharacterCase):
         parts = gate["metrics"]["triangles_by_part"]
         self.assertEqual(gate["metrics"]["total_triangles"], parts["SK_Fox"] + parts["SK_Fox_Shirt"])
 
+    def test_hems_are_straight(self) -> None:
+        self.fox()
+        self.shirt(cuts=[{"axis": "z", "min": 1.0}, {"bone": "UpperArm", "at": 0.5}, {"bone": "Neck", "at": 0.3}], bones=["UpperLeg", "Hips", "Spine", "Chest", "Neck", "Shoulder", "UpperArm"])
+        self.python(
+            "import bmesh\n"
+            "o = bpy.data.objects['SK_Fox_Shirt']; bm = bmesh.new(); bm.from_mesh(o.data)\n"
+            "assert max(len(f.verts) for f in bm.faces) <= 4\n"
+            "z = [v.co.z for v in bm.verts]; assert abs(min(z) - 1.0) < .012, min(z)\n"
+            "low = [v.co.z for v in bm.verts if v.co.z < 1.012 and abs(v.co.x) < .3]; assert len(low) > 12, len(low)\n"
+            "rig = bpy.data.objects['RIG_Fox']; b = rig.data.bones['UpperArm_L']; axis = (b.tail_local - b.head_local)\n"
+            "at = [(v.co - b.head_local).dot(axis) / axis.length_squared for v in bm.verts if v.co.x > .2]\n"
+            "assert abs(max(at) - .5) < .06, max(at)\n"
+        )
+        with self.assertRaisesRegex(RuntimeError, "Wing"):
+            self.shirt(name="SK_None", cuts=[{"bone": "Wing", "at": 0.5}])
+
     def test_skin_beside_the_cloth_is_not_under_it(self) -> None:
         self.fox()
         self.python(TUBES + "tubes('SK_Post', [((.6,-.13,.9),(.6,-.13,1.7),.05,.05)], .02)")  # near the arm, not over it
@@ -307,9 +333,25 @@ class TestClothesAndFur(CharacterCase):
         self.assertEqual(self.call("rig_inspect", path=glb)["issues"], [])
         gate = {i["code"] for i in self.call("asset_validate", glb_path=glb, category="character")["issues"] if (i["object_name"] or "").startswith("SK_Fox_Fur")}
         self.assertFalse(gate & {"GEO_NON_MANIFOLD", "UV_COLLAPSED"}, gate)
+        self.python(
+            "o = bpy.data.objects['SK_Fox']; o.data.materials.append(bpy.data.materials.new('M_White'))\n"
+            "for p in o.data.polygons:\n    if p.center.y > .5: p.material_index = 1"
+        )
+        self.call("fur_tufts", body="SK_Fox", name="SK_Tip", bones=["Tail"], spacing_m=0.05)
+        self.python(  # a white tip on the skin is a white tip of fur
+            "o = bpy.data.objects['SK_Tip']; assert [m.name for m in o.data.materials] == ['M_Fox', 'M_White']\n"
+            "root = lambda p: min(o.data.vertices[i].co.y for i in p.vertices)\n"
+            "assert min(root(p) for p in o.data.polygons if p.material_index) > .4"
+        )
         few = self.call("fur_tufts", body="SK_Fox", name="SK_Few", bones=["Tail"], spacing_m=0.03, tris_max=90)
         self.assertEqual(few["levels"][0]["triangles"], 90)
         self.assertIn("kept the 10", few["warnings"][0])
+        for name, mirror, sides in (("SK_Cheeks", True, 2), ("SK_Cheek", False, 1)):
+            self.call("fur_tufts", body="SK_Fox", name=name, bones=["Head"], spacing_m=0.02, direction=[1, 0, 0], near=[{"center": [0.11, 0, 1.55], "radius": 0.06, "mirror": mirror}])
+            box = self.objects()[name]
+            self.assertEqual(sum((box["bbox_max"][0] > 0.05, box["bbox_min"][0] < -0.05)), sides)
+            if mirror:  # combed outward on both sides
+                self.assertAlmostEqual(box["bbox_max"][0], -box["bbox_min"][0], delta=0.03)
         self.shirt()
         self.call("fur_tufts", body="SK_Fox", name="SK_Open", bones=["Chest"], spacing_m=0.03)
         with self.assertRaisesRegex(RuntimeError, "No skin with these bones is left"):
@@ -345,6 +387,41 @@ class TestClips(CharacterCase):
         self.assertEqual(checked["issues"], [])
         with self.assertRaisesRegex(RuntimeError, "No bone 'Wing'"):
             self.call("clip_create", name="No", keys=[{"time": 0, "turns": {"Wing": [0, 0, 1]}}, {"time": 1}])
+
+    def test_arms_down_in_every_key(self) -> None:
+        self.fox()
+        keys = [{"time": 0}, {"time": 0.5, "turns": {"Tail01": [0, 0, 20]}}, {"time": 1, "turns": {"UpperArm_L": [0, 0, 0]}}]
+        self.call("clip_create", name="Idle", base={"UpperArm_L": [0, 70, 0], "UpperArm_R": [0, -70, 0]}, keys=keys)
+        for bone, frame, down in (("UpperArm_L", 1, True), ("UpperArm_R", 13, True), ("UpperArm_L", 25, False), ("UpperArm_R", 25, True)):
+            self.assertEqual(self.bone("Idle", frame, bone)[2] < -0.8, down, (bone, frame))
+
+    def test_the_steps_inside_a_long_walk(self) -> None:
+        self.fox()
+        clip = self.dir / "long.bvh"
+        frames, places = [], []
+        for i in range(150):  # stands, walks four cycles of one second on a curve, stands
+            walking = 24 <= i < 120
+            swing = 35 * math.sin(2 * math.pi * (i - 24) / 24) if walking else 0
+            heading = max(0, min(i, 120) - 24)
+            frames.append({"Hips": (0, heading, 0), "LeftLeg": (0, 0, swing), "RightLeg": (0, 0, -swing), "LeftArm": (-70, 0, 0), "RightArm": (70, 0, 0)})
+            last = places[-1] if places else (0, 200, 0)
+            step = 5 if walking else 0
+            places.append((last[0] + step * math.sin(math.radians(heading)), 200, last[2] + step * math.cos(math.radians(heading))))
+        clip.write_text(bvh(frames, places))
+        made = self.call("clip_import", path=str(clip), name="Walk", cycle=True, in_place=True, license_id="CC0")
+        start, end = made["cycle_seconds"]
+        self.assertAlmostEqual(end - start, 1.0, delta=0.09)
+        self.assertGreater(start, 0.8)
+        self.assertLess(end, 5.2)
+        self.assertEqual([i for i in self.report()["issues"] if i["code"].startswith("ANIM")], [])
+        part = self.call("clip_import", path=str(clip), name="Part", start=1, end=2.5, license_id="CC0")
+        self.assertAlmostEqual(part["seconds"], 1.5, delta=0.06)
+        turned = self.call("clip_import", path=str(clip), name="Line", start=1, end=4, straighten=True, license_id="CC0")
+        self.assertLess(abs(turned["travel_m"][0]), 0.25 * abs(turned["travel_m"][1]))
+        still = self.dir / "still.bvh"
+        still.write_text(bvh([{}] * 60, [(0, 200, 0)] * 60))
+        with self.assertRaisesRegex(RuntimeError, "No repeated steps"):
+            self.call("clip_import", path=str(still), name="Still", cycle=True)
 
     def test_from_another_skeleton(self) -> None:
         self.fox()
@@ -454,6 +531,19 @@ class TestMovingParts(PipelineCase):
         sheet = self.call("clip_preview", clip="Open", output_dir=str(self.dir / "c"), frames=2, resolution=[32, 32])
         self.assertEqual(len(sheet["images"]), 2)
 
+    def test_lods_keep_the_movement(self) -> None:
+        self.box("SM_Chest", [1, 0.6, 0.5], [0, 0, 0.25])
+        self.box("SM_Chest_Lid", [1, 0.6, 0.1], [0, 0, 0.55])
+        self.call("part_set_joint", object_name="SM_Chest_Lid", parent="SM_Chest", type="hinge", axis="x", min=-100, max=0, pivot="max_y min_z", clip="Open")
+        turned = self.curves("SM_Chest_Lid")[0]
+        self.assertEqual((turned[2], round(math.degrees(turned[-1]))), (0.0, -100))  # from closed to open
+        for name in ("SM_Chest", "SM_Chest_Lid"):
+            self.call("mesh_generate_lods", object_name=name, ratios=[1, 0.5])
+        glb = str(self.dir / "chest.glb")
+        self.call("asset_export", output_path=glb)
+        moving = self.call("rig_inspect", path=glb)["moving_parts"]
+        self.assertTrue(any("Lid" in name for name in moving), moving)
+
     def curves(self, name: str) -> list[list]:
         from meshmind.blender_bridge import BlenderBridge
         from meshmind.security import ExecutionPolicy
@@ -472,9 +562,9 @@ class TestMovingParts(PipelineCase):
         self.box("SM_Drawer", [0.8, 0.5, 0.2], [0, 0, 0.5])
         self.call("part_set_joint", object_name="SM_Drawer", parent="SM_Cabinet", type="hinge", axis="x", max=90, clip="Open")
         self.call("part_set_joint", object_name="SM_Drawer", parent="SM_Cabinet", type="slide", axis="y", min=-0.4, clip="Open")
-        self.assertEqual(self.curves("SM_Drawer"), [["location", 1, -0.4, 0.0]])  # nothing left of the hinge
+        self.assertEqual(self.curves("SM_Drawer"), [["location", 1, 0.0, -0.4]])  # nothing left of the hinge
         self.call("part_set_joint", object_name="SM_Cabinet", type="hinge", axis="z", max=90, pivot="min_x max_y")
-        self.assertEqual(self.curves("SM_Drawer"), [["location", 1, -0.7, -0.3]])  # the same place in the world
+        self.assertEqual(self.curves("SM_Drawer"), [["location", 1, -0.3, -0.7]])  # the same place in the world
         self.python("bpy.data.objects['SM_Cabinet'].scale = (2, 1, 1)")
         with self.assertRaisesRegex(RuntimeError, "wrong axis"):
             self.call("part_set_joint", object_name="SM_Drawer", parent="SM_Cabinet", type="slide", axis="x", max=1)

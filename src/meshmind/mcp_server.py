@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 import tempfile
 from collections.abc import Callable
@@ -648,7 +649,7 @@ class MeshMindMCPServer:
                 {
                     "object_name": {"type": "string"},
                     "target_tris": {"type": "integer", "default": 2000},
-                    "strategy": {"type": "string", "default": "decimate"},
+                    "strategy": {"type": "string", "enum": ["decimate", "voxel"], "default": "decimate"},
                     "voxel_size": {"type": "number", "default": 0.05},
                     "blend_in": {"type": "string"},
                     "blend_out": {"type": "string"},
@@ -991,7 +992,7 @@ class MeshMindMCPServer:
             max_hausdorff_m=float(args.get("max_hausdorff_m", 0.02)),
             strict_warnings=bool(args.get("strict_warnings", False)),
             tris_max=int(args["tris_max"]) if args.get("tris_max") else None,
-            part_limits=args.get("part_limits"),
+            part_limits=self._limits_of(args),
         )
         return report.to_dict()
 
@@ -1152,6 +1153,12 @@ class MeshMindMCPServer:
             steps.insert(0, "scene_import_mesh")
         payload["next_pipeline_steps"] = steps
         return payload
+
+    @staticmethod
+    def _limits_of(args: dict[str, Any]) -> dict[str, int] | None:
+        """Only of the parts that are being looked at."""
+        chosen, limits = args.get("object_names"), args.get("part_limits")
+        return {k: v for k, v in limits.items() if k in {re.sub(r"_LOD\d+$", "", str(n)) for n in chosen}} if chosen and limits else limits
 
     @staticmethod
     def _in_line(work: Callable[[], dict[str, Any]]) -> dict[str, Any]:

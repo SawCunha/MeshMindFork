@@ -6,6 +6,8 @@
 
 `meshmind:part_set_joint` puts the pivot, the parent and the limits, and writes the clip when `clip` is given. Parts with the same clip name move together. `pivot` takes the sides of the part: `"max_y min_z"` is the back lower edge, the hinge of a chest lid.
 
+A lid hinged at the back opens with `axis: "x", min: -100, max: 0`: a positive turn would push it into the chest. The clip goes from the closed position to the limit that is farther. Everything that moves together is one part: the lock goes with the lid, and counts for the sides of `pivot`.
+
 | Object | How | Pivot | Movement |
 | :-- | :-- | :-- | :-- |
 | Door, lid, visor | Separate part | On the line of the hinge | Turns on one axis, with minimum and maximum |
@@ -23,7 +25,7 @@
 
 ```json
 {"part": "SM_Chest_Lid", "type": "hinge", "axis": "X", "axes": "Blender: Z up, front -Y",
- "min_deg": 0, "max_deg": 100, "parent": "SM_Chest", "pivot": [0, 0.3, 0.5]}
+ "min_deg": -100, "max_deg": 0, "parent": "SM_Chest", "pivot": [0, 0.3, 0.5]}
 ```
 
 Unity and glTF have Y up: the X axis stays, Y and Z change places. Run it after `asset_normalize_transforms`, which would move the pivot. A rope, a chain or a tentacle: `meshmind:rig_create` with `template: "chains"`.

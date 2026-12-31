@@ -19,14 +19,14 @@
 
 `meshmind:fur_tufts`, one call for each area, because length and density change: tail, cheeks, chest, elbows.
 
-1. After the texture of the body is final: each tuft takes the color of the skin under its root.
-2. `length_m` and `spacing_m` from the size of the animal. A start for 1.8 m: 0.07 and 0.022 on the tail, 0.03 and 0.015 on the cheeks. [proposal]
-3. `direction` when the fur does not follow the bone: down on the chest, back on the cheeks.
+1. After the texture of the body is final: each tuft takes the material and the color of the skin under its root, so a white tip on the skin gives a white tip of fur. The outline comes from the body too: a bushy tail is thin at the base, thick past the middle and pointed, in one curve. Fur does not hide a kink.
+2. `length_m` and `spacing_m` from the size of the animal. A start for 1.8 m: 0.11 and 0.017 on a bushy tail with `lift_deg` 14, 0.04 and 0.014 on the cheeks. [proposal]
+3. `direction` when the fur does not follow the bone: down on the chest, back on the cheeks. Give it for the left side: the right one mirrors it. `near` keeps the fur to a ball, such as the cheeks, instead of the whole head.
 4. `avoid` with the clothes that cover the area.
 5. `lods: [1, 0.5, 0.25]`: fewer and larger tufts. For the last level of the character, leave the fur out: the texture has the color.
-6. Render it. Tufts that look like scales need more length or less `lift_deg`.
+6. Render it. Tufts that look like scales are too short for their width: five times longer than wide reads as fur, three times reads as scales. Less `lift_deg` helps too. [measured]
 
-Nine triangles each: 340 tufts on a tail were 3,060. [measured] Agree on `tris_max` with the user.
+Nine triangles each: 700 tufts on a bushy tail were 6,300. [measured] Agree on `tris_max` with the user.
 
 **Cards** with transparency have no tool here. The way, for a person: hair curves of Blender, combed; strips on an atlas of 6 to 10 locks; bake of color, normal and alpha with the root darker; weights of the root for the whole piece. [untested]
 

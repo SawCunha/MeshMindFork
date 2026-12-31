@@ -24,7 +24,7 @@ It serves any animal or creature, any style and any engine. Those are answers of
 | UV, bake, LODs, export | The tools of `meshmind-finish` |
 | Check of the file | `meshmind:rig_inspect`, also inside `meshmind:asset_validate` |
 
-**No tool yet:** faces with expressions (blend shapes), collars, pockets and folds of clothes, fur cards with transparency, long hair, cloth simulation. Those are for a person in Blender. Say it before starting, not at the delivery.
+**No tool yet:** painting markings, faces with expressions (blend shapes), collars, pockets and folds of clothes, fur cards with transparency, long hair, cloth simulation. Those are for a person in Blender. Say it before starting, not at the delivery.
 
 These tools were tested on simple test characters and on two sample models, not on a finished game character, and not in an engine. Expect a round or two of corrections at the shoulders, the hips and the base of the tail.
 
@@ -49,7 +49,7 @@ These tools were tested on simple test characters and on two sample models, not 
    The body and the skeleton come first because clothes and fur copy their shape and weights. A change in the body later means redoing both.
 4. **Work in this order,** showing the picture of each step to the user before the next:
 
-   1. Body with its final shape, transforms applied, front to -Y, feet at the origin. One mesh, plus eyes, teeth and the like apart.
+   1. Body with its final shape, transforms applied, front to -Y, feet at the origin, **already reduced to its share of the budget**: `meshmind:mesh_retopo` (decimate), or by hand when the face and elbows matter. Clothes and weights are as dense as it. One mesh, plus eyes, teeth and the like apart.
    2. UV, textures and bake of the body. Fur takes its color from them.
    3. `rig_landmarks`: open the picture, correct the points, repeat. Then `rig_create`.
    4. `rig_pose_test`. Bad joint? Move the landmark a little, or correct the weights in Blender. Do not go on with a bad shoulder: clothes copy it.
@@ -79,7 +79,7 @@ FBX is not read by the check. For an FBX delivery, export a GLB of the same scen
 
 Everything that goes into the asset has to allow **personal and commercial use**: models, clips, textures, meshes and programs. `references/sources.md` and `references/animation-models.md` say which do.
 
-- Ask where each file of the user came from, and pass it in `license_id`. Without it the asset is recorded as not cleared.
+- Ask where each file of the user came from, and pass it in `license_id`, `own-work` when the user made it. Without it the asset is recorded as not cleared.
 - Refused for the license? Offer another way. Never accept a restricted license to get past it.
 - From Fab with the Standard license, or from Mixamo: fine inside the game, and never delivered as a loose file or put in a public repository. Marked "NoAI" on Fab: its terms forbid giving it to generative AI programs, so do not open it here.
 

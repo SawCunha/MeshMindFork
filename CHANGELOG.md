@@ -13,11 +13,11 @@ Personagens, criaturas e partes que se movem: skill, ferramentas e conferência.
 
 **Ferramentas novas, sem IA**
 
-- **Esqueleto:** `rig_landmarks` mostra as juntas dentro do corpo, e `rig_create` faz o esqueleto e os pesos. Há modelos para bípede, quatro patas e ave, e cadeias de ossos para cauda, orelhas, dedos, asas ou uma cobra. `rig_rename_bones` acerta os nomes de um esqueleto de fora.
+- **Esqueleto:** `rig_landmarks` mostra as juntas dentro do corpo, e `rig_create` faz o esqueleto e os pesos. O focinho fica preso à cabeça, e não ao pescoço. Há modelos para bípede, quatro patas e ave, e cadeias de ossos para cauda, orelhas, dedos, asas ou uma cobra. `rig_rename_bones` acerta os nomes de um esqueleto de fora.
 - **Poses:** `rig_pose_test` dobra o personagem, mede rasgos, perda de volume e roupa atravessada, e mostra uma folha de imagens.
-- **Roupa:** `garment_from_body`, `rig_transfer_weights` e `body_hide_covered`, que separa a pele escondida sem abrir a borda, nem nos LODs.
-- **Pelo:** `fur_tufts` faz tufos que seguem o corpo e pegam a cor da pele, com LODs próprios.
-- **Animação:** `clip_import` passa um BVH, GLB ou FBX de outro esqueleto, com cauda e orelhas acompanhando. `clip_create` escreve uma a partir de poses. `clip_preview` mostra os quadros.
+- **Roupa:** `garment_from_body`, com barras e punhos retos, `rig_transfer_weights` e `body_hide_covered`, que separa a pele escondida sem abrir a borda, nem nos LODs.
+- **Pelo:** `fur_tufts` faz tufos que seguem o corpo, com o material, a cor e a luz da pele embaixo de cada um, e LODs próprios. `near` limita o pelo a uma parte, como as bochechas.
+- **Animação:** `clip_import` passa um BVH, GLB ou FBX de outro esqueleto, com cauda e orelhas acompanhando, e acha sozinho o ciclo de passos dentro de uma caminhada ou corrida longa. `clip_create` escreve uma a partir de poses. `clip_preview` mostra os quadros.
 - **Objetos:** `part_set_joint` põe o pivô de portas, gavetas e rodas, com eixo, limites e animação.
 
 **Texturas de roupa com o ArtCraft, sem IA**

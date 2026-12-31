@@ -382,7 +382,8 @@ def validate_scene_report(
             ValidationIssue(
                 code="BUDGET_MATERIALS_EXCEEDED",
                 layer="pbr",
-                severity="error",
+                # Each piece of an outfit has its own.
+                severity="warning" if category in OPEN_BUDGETS else "error",
                 message=(
                     f"Material count ({len(unique_materials)}) exceeds '{category}' budget "
                     f"(max {budget.max_materials})."
