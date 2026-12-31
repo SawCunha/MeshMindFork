@@ -41,6 +41,8 @@ The rest has a default. Put it in the sheet, where the user can see and change i
 
 These are copies of the profile, for planning. `meshmind:profile_get` has the values in force.
 
+For `character` and `boss` the triangles are only a suggestion: talk with the user about camera, number on screen and machine, write the agreed number in the sheet and pass it in `tris_max`. For any other category, the user may also agree on another limit.
+
 Below the minimum is a warning, not an error: a table made of five boxes does not need 1,000 triangles. Spend triangles on the silhouette and on rounded edges, never on flat faces.
 
 ## The sheet

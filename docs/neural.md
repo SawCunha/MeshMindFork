@@ -30,6 +30,17 @@ Reinicie o servidor e confira com `meshmind doctor`.
 
 O comando aceita `{image}`, `{prompt}`, `{seed}`, `{output}` (o `.glb` a escrever), `{output_dir}` (para quem escolhe o nome do arquivo), `{bg_remover}` e `{backend}`. Uma opção sem valor sai do comando, com o nome dela.
 
+## Um modelo de IA por vez
+
+Dois modelos abertos juntos não cabem em 8 GB de memória de vídeo. Por isso o MeshMind só abre um de cada vez:
+
+- `neural_generate_asset` recusa enquanto outro modelo estiver rodando, mesmo em outra conversa ou outro agente. Quando o modelo termina ou trava, a vez é liberada.
+- Um modelo seu que já esteja aberto na placa, como no Ollama ou no ComfyUI, também faz o MeshMind recusar e pedir que você feche. Ele nunca fecha um programa seu.
+- `gpu_status` mostra quem está usando a placa e quanta memória está livre.
+- Para um modelo sem ferramenta no MeshMind, use a mesma fila: `meshmind gpu run --name Kimodo -- COMANDO`.
+
+Os programas abertos e a memória vêm do `nvidia-smi`. Sem ele, como em placas AMD, só a fila funciona. Tem mais de uma placa? `MESHMIND_GPU_CHECK=off` desliga a procura por outros programas, e a fila continua.
+
 ## Comandos
 
 | Gerador | Comando, depois do `python` |

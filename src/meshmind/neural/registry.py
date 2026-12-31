@@ -14,6 +14,7 @@ from meshmind.neural.base import (
     NeuralResult,
     validate_background_remover,
 )
+from meshmind import gpu
 from meshmind.neural.subprocess_adapter import SubprocessNeuralAdapter
 
 BUILTIN_BACKENDS: tuple[BackendSpec, ...] = (
@@ -284,7 +285,17 @@ class NeuralRegistry:
             accept_restricted_license=request.accept_restricted_license,
             extra=dict(request.extra),
         )
-        result = adapter.generate(normalized_request)
+        try:
+            with gpu.turn(spec.name):
+                low = gpu.low_memory(spec.vram_gb)
+                if low:
+                    warnings.append(low)
+                result = adapter.generate(normalized_request)
+        except gpu.GpuBusy as exc:
+            return NeuralResult(
+                ok=False, backend_id=spec.id, license_id=spec.license.license_id, commercial_safe=False,
+                seed=request.seed, warnings=warnings, error=str(exc), metadata={"gpu_busy": True},
+            )
         if warnings:
             result.warnings = [*warnings, *result.warnings]
         return result

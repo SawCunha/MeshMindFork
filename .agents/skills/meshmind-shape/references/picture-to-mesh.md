@@ -19,6 +19,8 @@ The official Pixal3D and TRELLIS.2 also write the GLB with a library that is not
 
 Preview with `meshmind:render_preview_views` in `clay` and in `lit`. The front of the object looks to -Y, which is `angles_deg: [270]`. Look at the back and the underside: that is where it goes wrong. A bad shape is not fixed by finishing: try another `seed`, or a better picture. Three attempts, and then show the best one and say what is wrong.
 
+**One model at a time.** The video card holds one AI model, and MeshMind refuses a second one, even from another conversation. Refused? Wait, look at `meshmind:gpu_status`, and call again when `free_for_a_model` is true. When the answer names a program of the user, such as Ollama or ComfyUI, ask the user to close it. Never close it yourself, and never start a generator by another way.
+
 To compare attempts, `meshmind:neural_perceptual_check` between the picture and the render of the same view. Higher `silhouette_iou` is closer. It does not say that the result is good.
 
 The mesh has hundreds of thousands of triangles and light painted into the color. It is a shape to approve, never a delivery.

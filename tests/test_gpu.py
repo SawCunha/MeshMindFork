@@ -1,0 +1,125 @@
+"""One AI model on the video card at a time, between processes too."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+SRC = Path(__file__).resolve().parent.parent / "src"
+sys.path.insert(0, str(SRC))
+
+from meshmind import gpu  # noqa: E402
+from meshmind.mcp_server import MeshMindMCPServer  # noqa: E402
+from meshmind.neural import NeuralRequest, create_default_registry  # noqa: E402
+
+SLEEP = "import pathlib, sys, time; pathlib.Path(sys.argv[1]).touch(); time.sleep(60)"
+
+
+class TestOneModelAtATime(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        patch = mock.patch.dict(os.environ, {"MESHMIND_GPU_LOCK": str(self.dir / "gpu.lock"), "PYTHONPATH": str(SRC)})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def model(self, name: str = "Kimodo") -> subprocess.Popen:
+        ready = self.dir / "ready"
+        process = subprocess.Popen(
+            [sys.executable, "-m", "meshmind", "gpu", "run", "--name", name, "--", sys.executable, "-c", SLEEP, str(ready)],
+            start_new_session=os.name != "nt",
+        )
+        self.addCleanup(self.stop, process)
+        until = time.monotonic() + 20
+        while not ready.exists() and time.monotonic() < until:
+            time.sleep(0.05)
+        self.assertTrue(ready.exists())
+        return process
+
+    def stop(self, process: subprocess.Popen) -> None:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True, check=False)
+        else:
+            try:
+                os.killpg(process.pid, 9)
+            except ProcessLookupError:
+                pass
+        process.wait()
+
+    def smi(self, apps: list[list[str]], card: tuple[str, ...] = ("RTX 5060", "8192", "7000")) -> None:
+        answer = lambda query: apps if "compute" in query else [list(card)]  # noqa: E731
+        patch = mock.patch.object(gpu, "_smi", side_effect=answer)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def generate(self):  # noqa: ANN201
+        template = f'["{Path(sys.executable).as_posix()}", "-c", "open(r\'{self.dir}/ran\', \'w\')", "{{output}}"]'
+        with mock.patch.dict(os.environ, {"MESHMIND_PARTCRAFTER_CMD": template}):
+            registry = create_default_registry()
+        picture = self.dir / "a.png"
+        picture.write_bytes(b"x")
+        request = NeuralRequest(
+            backend_id="partcrafter", image_path=picture, output_path=self.dir / "o.glb", background_remover="none"
+        )
+        with mock.patch("meshmind.neural.subprocess_adapter.is_cut_out", return_value=False):
+            return registry.generate(request)
+
+    def test_second_model_is_refused_until_the_first_ends(self) -> None:
+        first = self.model()
+        self.assertEqual(gpu.status()["running"]["model"], "Kimodo")
+        result = self.generate()
+        self.assertFalse(result.ok)
+        self.assertIn("'Kimodo'", result.error)
+        self.assertTrue(result.metadata["gpu_busy"])
+        self.assertFalse((self.dir / "ran").exists())
+        done = subprocess.run([sys.executable, "-m", "meshmind", "gpu", "run", "--name", "X", "--", sys.executable, "-c", ""], capture_output=True, check=False)
+        self.assertEqual(done.returncode, gpu.BUSY_EXIT_CODE)
+        self.stop(first)
+        self.assertIsNone(gpu.status()["running"])
+        self.generate()
+        self.assertTrue((self.dir / "ran").exists())
+
+    @unittest.skipIf(os.name == "nt", "signals of Linux and macOS")
+    def test_a_model_that_outlives_its_server_keeps_the_card(self) -> None:
+        first = self.model()
+        os.kill(first.pid, 9)
+        first.wait()
+        with self.assertRaises(gpu.GpuBusy):
+            with gpu.turn("Another"):
+                pass
+
+    def test_a_model_of_the_user(self) -> None:
+        self.smi([["42", "/usr/local/bin/ollama", "5000"], ["43", "/opt/blender/blender", "900"], ["44", "python3", "80"]])
+        result = self.generate()
+        self.assertIn("ollama (process 42)", result.error)
+        self.assertNotIn("blender", result.error)
+        self.assertNotIn("44", result.error)
+        self.assertFalse(gpu.status()["free_for_a_model"])
+        with mock.patch.dict(os.environ, {"MESHMIND_GPU_CHECK": "off"}), gpu.turn("Mine"):
+            pass
+
+    def test_windows_does_not_tell_the_memory(self) -> None:
+        self.smi([["42", r"C:\ComfyUI\python.exe", "[N/A]"], ["43", r"C:\Windows\explorer.exe", "[N/A]"]])
+        self.assertEqual([m["program"] for m in gpu.other_models()], ["python.exe"])
+
+    def test_little_free_memory_warns(self) -> None:
+        self.smi([], ("RTX 5060", "8192", "3000"))
+        self.assertIn("2.9 of 8.0 GB", gpu.low_memory(18) or "")
+        self.assertIsNone(gpu.low_memory(None))
+
+    def test_the_tool(self) -> None:
+        self.smi([])
+        answer = MeshMindMCPServer().call_tool("gpu_status", {})
+        self.assertTrue(answer["free_for_a_model"])
+        self.assertEqual(answer["run_prefix"][-1], "--")
+
+
+if __name__ == "__main__":
+    unittest.main()

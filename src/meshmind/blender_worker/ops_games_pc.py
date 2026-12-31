@@ -924,6 +924,10 @@ def op_mesh_generate_lods(params: dict[str, Any]) -> dict[str, Any]:
             mod.ratio = max(0.05, min(1.0, ratio))
             _ensure_single_selection(level)
             bpy.ops.object.modifier_apply(modifier=mod.name)
+            if level.vertex_groups and level.find_armature():
+                # Vertices that were merged add up their bones, and engines keep 4.
+                bpy.ops.object.vertex_group_limit_total(group_select_mode="BONE_DEFORM", limit=4)
+                bpy.ops.object.vertex_group_normalize_all(group_select_mode="BONE_DEFORM", lock_active=False)
         tris = sum(max(0, len(p.vertices) - 2) for p in level.data.polygons)
         created.append({"name": level.name, "lod": idx, "ratio": ratio, "triangles": tris})
     _save_blend(params.get("blend_out"))

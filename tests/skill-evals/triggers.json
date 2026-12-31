@@ -26,5 +26,13 @@
   {"query": "desenha um sprite 2D de um baú em pixel art", "skill": null, "holdout": true},
   {"query": "transforma essa foto de uma gárgula em modelo 3D pro meu jogo", "skill": "meshmind-asset", "holdout": false},
   {"query": "essa imagem tem 6 props em grade, separa e gera só a malha bruta de cada um pra eu olhar", "skill": "meshmind-shape", "holdout": false},
-  {"query": "gera uma imagem de um castelo pra capa do meu jogo", "skill": null, "holdout": false}
+  {"query": "gera uma imagem de um castelo pra capa do meu jogo", "skill": null, "holdout": false},
+  {"query": "quero fazer uma raposa antropomórfica pro meu jogo, com roupa que dá pra trocar", "skill": "meshmind-character", "holdout": false},
+  {"query": "quantos triângulos eu gasto num lobo vestido se aparecem uns 5 na tela?", "skill": "meshmind-character", "holdout": false},
+  {"query": "how do I make the fur on my bear character without killing the fps", "skill": "meshmind-character", "holdout": true},
+  {"query": "preciso de quantos ossos na cauda e nas orelhas pra elas balançarem?", "skill": "meshmind-character", "holdout": false},
+  {"query": "como separo a malha do carro pra roda girar e a porta abrir? e uma corrente, precisa de osso?", "skill": "meshmind-character", "holdout": false},
+  {"query": "que textura de jeans e tricô eu uso na roupa do personagem e como faço a costura aparecer", "skill": "meshmind-character", "holdout": true},
+  {"query": "escreve a história e a personalidade do meu personagem raposa", "skill": null, "holdout": false},
+  {"query": "programa em C# a cauda balançando com spring bone", "skill": null, "holdout": true}
 ]

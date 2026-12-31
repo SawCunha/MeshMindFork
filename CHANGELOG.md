@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.5.0
+
+Primeira parte: a pesquisa sobre personagens entra na skill, e o esqueleto passa a ser conferido de verdade.
+
+**Skill nova: `meshmind-character`**
+
+- Guia personagens e criaturas de **qualquer animal, estilo e engine**. Animal, estilo e engine são perguntas da ficha, nunca um padrão.
+- Referências por assunto: corpo e regiões, polígonos, esqueleto e pesos, roupas que trocam, tecido, pelo, animações, partes que se movem, diferenças entre engines, fontes e licenças. Há uma ficha preenchida como exemplo.
+- Cada afirmação diz se vem de uma fonte, de medição nossa, de costume da área, se é proposta ou se ninguém testou.
+- Modelos abertos para esqueleto e movimento, com licença do código, dos pesos e das partes que eles usam. Nenhum dos geradores da Fase 2 cria esqueleto.
+- A skill avisa antes de começar o que ainda não tem ferramenta: criar esqueleto, pesos, roupa, pelo e animação.
+
+**Limite de polígonos combinado, não imposto**
+
+- Em `character` e `boss`, o número do perfil virou sugestão: passar dele gera aviso, não erro.
+- `asset_validate` recebe `tris_max` e `part_limits`, com o que foi combinado com o usuário. O relatório traz os triângulos por peça.
+
+**`rig_inspect`**
+
+- Lê um GLB sem o Blender: vértices sem peso, soma dos pesos, mais de 4 ossos por vértice, raízes, pares esquerdo e direito, escala, nomes de um Humanoid, clipes em loop que não fecham e peças que se movem. O `asset_validate` também roda essa conferência.
+- `not_checked` diz o que o arquivo não prova, como a deformação nas poses.
+- Os LODs de uma malha com esqueleto saem com no máximo 4 ossos por vértice. Antes, chegavam a 7.
+
+**Um modelo de IA por vez na placa de vídeo**
+
+- `neural_generate_asset` recusa enquanto outro modelo estiver aberto, mesmo em outra conversa. A vez é liberada quando o modelo termina, inclusive se ele travar.
+- Reconhece também modelos abertos por você, como no Ollama ou no ComfyUI, e pede que você feche.
+- `gpu_status` mostra quem usa a placa, e `meshmind gpu run` põe na mesma fila os modelos sem ferramenta no MeshMind, como o Kimodo e o UniRig.
+
+**Rules e hooks**
+
+- Rule `characters.md`.
+- Um modelo de IA aberto pelo terminal, fora da fila, pede confirmação.
+- Os hooks perguntam antes de aumentar um limite combinado, cobram um esqueleto reprovado e lembram que o do FBX precisa ser conferido em um GLB.
+
 ## 0.4.1
 
 Correções da Fase 2, encontradas rodando cada ferramenta com casos reais e lendo o código dos geradores.

@@ -9,7 +9,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TextIO
 
-from meshmind import __version__
+from meshmind import __version__, gpu
 from meshmind.artcraft import RECIPES, create_texture
 from meshmind.blender_bridge import BlenderBridge
 from meshmind.geometry_qa import compute_hausdorff_distance, detect_floaters
@@ -33,6 +33,7 @@ from meshmind.provenance import (
     write_provenance_for_asset,
 )
 from meshmind.quality_gate import validate_scene_report
+from meshmind.rig_check import inspect_rig
 from meshmind.sculta_bridge import MINIMUM_RECOMMENDED_VERSION, ScultaBridge
 from meshmind.security import ExecutionPolicy
 from meshmind.viewer import write_viewer
@@ -175,12 +176,22 @@ class MeshMindMCPServer:
         )
         self._register(
             _tool_spec(
+                "gpu_status",
+                "Which AI model has the video card, others that are open, and the free memory. Only one model runs at "
+                "a time. run_prefix goes before the command of a model that has no MeshMind tool, to wait its turn.",
+                {},
+            ),
+            lambda args: {**gpu.status(), "run_prefix": [sys.executable, "-m", "meshmind", "gpu", "run", "--name", "MODEL", "--"]},
+        )
+        self._register(
+            _tool_spec(
                 "neural_generate_asset",
                 "Generate a raw 3D mesh from an image or text prompt using a registered Phase 2 neural "
                 "adapter plugin. Enforces MIT background removal (birefnet-lite/rembg) and explicit "
                 "opt-in for restricted backends (sf3d, hunyuan3d). Pass a picture with a transparent "
                 "background: some backends remove it with a non-commercial model. Generated meshes must still pass "
-                "through the Blender repair/retopo/UV/bake/Quality Gate pipeline.",
+                "through the Blender repair/retopo/UV/bake/Quality Gate pipeline. Refused while another AI model has "
+                "the video card.",
                 {
                     "backend_id": {"type": "string", "default": "pixal3d"},
                     "output_path": {"type": "string"},
@@ -733,6 +744,17 @@ class MeshMindMCPServer:
                     "scene_data": {"type": "object"},
                     "profile": {"type": "string", "default": "games_pc"},
                     "category": {"type": "string", "default": "prop_medium"},
+                    "tris_max": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "Triangle limit agreed with the user for this asset. Replaces the one of the "
+                        "category, which for a character is only a suggestion. Never raise it to make the gate pass.",
+                    },
+                    "part_limits": {
+                        "type": "object",
+                        "additionalProperties": {"type": "integer"},
+                        "description": "Triangles agreed for each part, by object name: {\"SK_Wolf_Head\": 8000}.",
+                    },
                     "glb_path": {"type": "string"},
                     "mesh_path": {"type": "string"},
                     "reference_mesh_path": {"type": "string"},
@@ -764,6 +786,27 @@ class MeshMindMCPServer:
                 required=["path"],
             ),
             lambda args: inspect_glb(Path(args["path"])).to_dict(),
+        )
+        self._register(
+            _tool_spec(
+                "rig_inspect",
+                "Check the skeleton, weights, moving parts and clips of an exported GLB, without Blender: vertices "
+                "without weight, sums, more than 4 bones per vertex, roots, left and right pairs, loops that do not "
+                "close. not_checked names what only poses can show. asset_validate runs it too, with glb_path.",
+                {
+                    "path": {"type": "string", "description": "GLB file."},
+                    "humanoid": {"type": "boolean", "default": False, "description": "Also look for the 15 bones of a Unity Humanoid."},
+                    "looping_clips": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Clips that must loop. Without it, names such as Idle, Walk and Run are checked.",
+                    },
+                },
+                required=["path"],
+            ),
+            lambda args: inspect_rig(
+                Path(args["path"]), humanoid=args.get("humanoid") is True, looping_clips=args.get("looping_clips")
+            ),
         )
         self._register(
             _tool_spec(
@@ -882,6 +925,8 @@ class MeshMindMCPServer:
             reference_mesh_path=ref_path,
             max_hausdorff_m=float(args.get("max_hausdorff_m", 0.02)),
             strict_warnings=bool(args.get("strict_warnings", False)),
+            tris_max=int(args["tris_max"]) if args.get("tris_max") else None,
+            part_limits=args.get("part_limits"),
         )
         return report.to_dict()
 

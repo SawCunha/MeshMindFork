@@ -20,6 +20,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from meshmind import gpu
 from meshmind.neural.background import cut_out, is_cut_out, rembg_command
 from meshmind.neural.pictures import open_rgba
 from meshmind.neural.base import BackendSpec, NeuralAdapter, NeuralRequest, NeuralResult
@@ -302,7 +303,9 @@ class SubprocessNeuralAdapter(NeuralAdapter):
                     # The input of the server carries the MCP messages: a child must not read it.
                     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                     text=True, encoding="utf-8", errors="replace", start_new_session=os.name != "nt",
+                    **gpu.popen_options(),
                 )
+                gpu.started(process)
             except OSError as exc:
                 return failed(f"Failed to launch backend '{self.spec.id}': {exc}", warnings)
             try:
