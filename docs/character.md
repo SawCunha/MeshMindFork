@@ -64,7 +64,7 @@ O MeshMind para aí. Quem recebe não precisa conhecê-lo. O documento diz no to
 
 - Raposa em pé, montada com formas simples: esqueleto com cauda e orelhas, camisa, calça, pelo na cauda, dez poses e exportação em GLB e FBX.
 - Movimentos que os autores do Kimodo publicam, passados para ela.
-- Rosto em um lobo com focinho e no escaneamento de uma cabeça humana: nenhuma borda aberta, e as 25 expressões iguais no GLB e no FBX.
+- Rosto em um lobo com focinho: nenhuma borda aberta, e as 25 expressões iguais no GLB e no FBX. E na cabeça de uma pessoa escaneada, conferida em imagens.
 - Raposa de quatro patas, da Khronos, e modelos simples de ave e cobra.
 
 **Não foi testado:** um personagem de jogo terminado, a importação na Unity e na Unreal, e o UniRig e o Kimodo rodando, porque não havia placa de vídeo. Espere uma ou duas rodadas de ajuste nos ombros, no quadril e na base da cauda.
