@@ -669,5 +669,67 @@ class TestCharacterModels(unittest.TestCase):
             self.assertFalse(is_commercial_safe(name), name)
 
 
+class TestRebuild(CharacterCase):
+    """A draft with holes and with the hands grown into the thighs, as AI models make from a picture with the arms down."""
+
+    LANDMARKS = {
+        "hips": [0, 0, 0.95], "chest": [0, 0, 1.2], "neck": [0, 0, 1.45], "head": [0, 0, 1.52], "head_top": [0, 0, 1.75],
+        "shoulder_l": [0.19, 0, 1.38], "elbow_l": [0.23, 0.01, 1.1], "wrist_l": [0.235, 0, 0.86], "hand_l": [0.235, 0, 0.74],
+        "thigh_l": [0.1, 0, 0.9], "knee_l": [0.11, -0.01, 0.5], "ankle_l": [0.11, 0.01, 0.09], "ball_l": [0.11, -0.09, 0.03], "toe_l": [0.11, -0.15, 0.03],
+    }
+
+    def draft(self) -> None:
+        self.python(
+            TUBES + "limbs = [((0,0,.95),(0,0,1.4),.13,.14), ((0,0,1.4),(0,0,1.6),.06,.11)]\n"
+            "for s in (1, -1):\n"
+            "    limbs += [((s*.17,0,1.38),(s*.23,.01,1.1),.05,.045), ((s*.23,.01,1.1),(s*.235,0,.74),.045,.05)]\n"
+            "    limbs += [((s*.1,0,.95),(s*.11,-.01,.5),.11,.07), ((s*.11,-.01,.5),(s*.11,.01,.06),.07,.045), ((s*.11,.03,.04),(s*.11,-.14,.04),.045,.04)]\n"
+            "tubes('SK_Draft', limbs)\n"
+            "import bmesh\no = bpy.data.objects['SK_Draft']; bm = bmesh.new(); bm.from_mesh(o.data)\n"
+            "hole = [f for f in bm.faces if abs(f.calc_center_median().x) < .03 and f.calc_center_median().y < 0 and 1.1 < f.calc_center_median().z < 1.14]\n"
+            "assert hole; bmesh.ops.delete(bm, geom=hole, context='FACES'); bm.to_mesh(o.data); bm.free()"
+        )
+
+    def test_closed_apart_and_light(self) -> None:
+        self.draft()
+        made = self.call("mesh_rebuild", object_name="SK_Draft", landmarks=self.LANDMARKS, target_tris=5000, voxel_m=0.008)
+        self.assertEqual((made["broken_edges"], made["edges_still_joined"], made["high_object"]), (0, 0, "SK_Draft_High"))
+        self.assertLessEqual(made["triangles"], 5000)
+        self.assertGreater(made["cubes_cut_between_parts"], 100)
+        self.python(  # full inside, and not two walls
+            "import bmesh\no = bpy.data.objects['SK_Draft']; bm = bmesh.new(); bm.from_mesh(o.data)\n"
+            "assert bm.calc_volume(signed=True) > .05, bm.calc_volume(signed=True)"
+        )
+        rig = self.call("rig_create", landmarks=self.LANDMARKS, object_names=["SK_Draft"])
+        self.assertGreater(rig["weights"]["SK_Draft"]["freed_from_far_bones"], 0)
+        self.python(
+            "o = bpy.data.objects['SK_Draft']; n = {g.index: g.name for g in o.vertex_groups}\n"
+            "for v in o.data.vertices:\n"
+            "    has = {n[g.group].split('_')[0] for g in v.groups if g.weight > .01}\n"
+            "    assert not (has & {'Hand', 'LowerArm'} and has & {'UpperLeg', 'LowerLeg', 'Hips'}), (tuple(v.co), has)"
+        )
+        raised = next(p for p in self.call("rig_pose_test", output_dir=str(self.dir), object_names=["SK_Draft"], poses=["arms_up"], resolution=[64, 64], angles_deg=[270])["poses"])
+        self.assertLess(raised["stretched_edges_percent"]["SK_Draft"], 8)
+
+    def test_wrong_requests(self) -> None:
+        self.draft()
+        with self.assertRaisesRegex(RuntimeError, "inside the body"):
+            far = {k: [v[0], v[1] + 2, v[2]] for k, v in self.LANDMARKS.items()}
+            self.call("mesh_rebuild", object_name="SK_Draft", landmarks=far, voxel_m=0.012)
+        with self.assertRaisesRegex(RuntimeError, "Wing"):
+            self.call("mesh_rebuild", object_name="SK_Draft", landmarks=self.LANDMARKS, tufts_off_m=0.02, keep_bones=["Wing"], voxel_m=0.012)
+        with self.assertRaisesRegex(RuntimeError, "million"):
+            self.call("mesh_rebuild", object_name="SK_Draft", voxel_m=0.001)
+
+    def test_a_good_body_stays_as_it_is(self) -> None:
+        self.python(BIPED)
+        before = self.objects()["SK_Fox"]
+        made = self.call("mesh_rebuild", object_name="SK_Fox", target_tris=6000, voxel_m=0.01, chains=[TAIL])
+        after = self.objects()["SK_Fox"]
+        self.assertEqual(made["broken_edges"], 0)
+        for side in ("bbox_min", "bbox_max"):
+            for a, b in zip(before[side], after[side]):
+                self.assertAlmostEqual(a, b, delta=0.02)
+
 if __name__ == "__main__":
     unittest.main()

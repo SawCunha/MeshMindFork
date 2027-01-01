@@ -31,7 +31,7 @@ Every tool reads `blend_in` and writes `blend_out`. Pass both, with the same pat
 
 **Stop:** show the `lit` sheet to the user before exporting, unless they asked to go straight to the end.
 
-10. `meshmind:mesh_generate_lods` last. The levels copy the UVs and the material, so LODs made earlier cannot share the texture. Look at the farthest one with `meshmind:render_preview_views` and `lod: 2`: the outline has to hold. A pinched corner or a stained surface means the level went too far: generate again with a larger ratio.
+10. `meshmind:mesh_generate_lods` last. The levels copy the UVs and the material, so LODs made earlier cannot share the texture. Look at the farthest one with `meshmind:render_preview_views` and `lod: 2`: the outline has to hold. A pinched corner or a stained surface means the level went too far: generate again with a larger ratio. `warnings` says that a level stopped above what was asked? The mesh is torn, and a smaller ratio changes nothing: rebuild it first, a character with `meshmind:mesh_rebuild`.
 
 ## Moving parts
 

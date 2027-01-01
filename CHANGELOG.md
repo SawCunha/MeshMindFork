@@ -40,6 +40,13 @@ Personagens, criaturas e partes que se movem: skill, ferramentas e conferência.
 - Funciona com o trellis.cpp (MIT, sem partes não comerciais) e com o Pixal3D. [docs/neural.md](docs/neural.md) mostra como ligar.
 - A skill pede braços abertos e mãos longe do corpo: o que se encosta na imagem nasce colado na malha.
 
+**Do rascunho de IA ao personagem**
+
+- `mesh_generate_lods` avisa quando um LOD para antes do pedido, o que acontece com malhas rasgadas. Antes, ficava em silêncio.
+- `mesh_rebuild` conserta o rascunho de um personagem, sem IA: fecha buracos, separa o que só se encosta (mão e coxa, cauda e perna) usando os pontos do esqueleto, tira o pelo grudado e reduz. Mãos, pés e rosto ficam.
+- `rig_create` sabe de qual parte é cada ponto de um corpo refeito: a mão ao lado da coxa não puxa a pele dela.
+- A skill traz o caminho medido em um lobo gerado por IA, da imagem ao personagem que se move.
+
 **Limite de polígonos combinado, não imposto**
 
 - Em `character` e `boss`, o número do perfil virou sugestão: passar dele gera aviso, não erro.

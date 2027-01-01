@@ -9,6 +9,7 @@ Serve para qualquer animal ou criatura, estilo e engine. Peça com as suas palav
 | Passo | Ferramenta | Usa IA? |
 | :-- | :-- | :-- |
 | Ver onde ficam as juntas, antes de criar | `rig_landmarks` | Não |
+| Consertar um corpo rasgado ou com partes coladas, como o rascunho de um modelo de IA | `mesh_rebuild` | Não |
 | Esqueleto e pesos: bípede, quatro patas, ave ou cadeias (cobra, corda) | `rig_create` | Não |
 | Dobrar em poses extremas, medir e mostrar | `rig_pose_test` | Não |
 | Roupa tirada do corpo, já com pesos | `garment_from_body` | Não |

@@ -985,6 +985,14 @@ def op_mesh_generate_lods(params: dict[str, Any]) -> dict[str, Any]:
                 bpy.ops.object.vertex_group_normalize_all(group_select_mode="BONE_DEFORM", lock_active=False)
         tris = sum(max(0, len(p.vertices) - 2) for p in level.data.polygons)
         created.append({"name": level.name, "lod": idx, "ratio": ratio, "triangles": tris})
+        asked = created[0]["triangles"] * ratio
+        if idx and tris > asked * 1.15 + 20:
+            warnings.append(
+                f"{level.name} stopped at {tris} triangles, and {ratio:g} asked for {round(asked)}. Open edges, faces that share "
+                "an edge with two others and loose pieces block the reduction. Rebuild the mesh before the LODs, "
+                "then make a new UV and bake: mesh_rebuild for a character. mesh_retopo with voxel closes the edges of an object, "
+                "but one with holes comes out hollow."
+            )
     _save_blend(params.get("blend_out"))
     return {"lods": created, "warnings": warnings}
 

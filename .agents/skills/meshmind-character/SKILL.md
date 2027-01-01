@@ -14,6 +14,7 @@ It serves any animal or creature, any style and any engine. Those are answers of
 | Step | With what |
 | :-- | :-- |
 | Body | A neural backend for a draft, from one picture or several sides of the same character (`meshmind:neural_split_views`, then `views`), the user's own mesh, or a person modeling. Sculta is not meant for it |
+| A torn or fused body, such as the draft of an AI model | `meshmind:mesh_rebuild`, with the points of `meshmind:rig_landmarks` |
 | Skeleton and weights | `meshmind:rig_landmarks`, then `meshmind:rig_create`. For a creature they do not fit, `meshmind:neural_rig_mesh` |
 | Look at it bending | `meshmind:rig_pose_test` |
 | Clothes | `meshmind:garment_from_body`, `meshmind:rig_transfer_weights`, `meshmind:body_hide_covered` |
@@ -49,7 +50,7 @@ These tools were tested on simple test characters and on two sample models, not 
    The body and the skeleton come first because clothes and fur copy their shape and weights. A change in the body later means redoing both.
 4. **Work in this order,** showing the picture of each step to the user before the next:
 
-   1. From pictures? Read `picture-to-mesh.md` of `meshmind-shape` first: several sides make one model, and hands that touch the body come out joined to it. Body with its final shape, transforms applied, front to -Y, feet at the origin, **already reduced to its share of the budget**: `meshmind:mesh_retopo` (decimate), or by hand when the face and elbows matter. Clothes and weights are as dense as it. One mesh, plus eyes, teeth and the like apart.
+   1. From pictures? Read `picture-to-mesh.md` of `meshmind-shape` first: several sides make one model, and the draft needs `mesh_rebuild` before anything else. Body with its final shape, transforms applied, front to -Y, feet at the origin, **already reduced to its share of the budget**: `meshmind:mesh_retopo` (decimate), or by hand when the face and elbows matter. Clothes and weights are as dense as it. One mesh, plus eyes, teeth and the like apart.
    2. UV, textures and bake of the body. Fur takes its color from them.
    3. `rig_landmarks`: open the picture, correct the points, repeat. Then `rig_create`.
    4. `rig_pose_test`. Bad joint? Move the landmark a little, or correct the weights in Blender. Do not go on with a bad shoulder: clothes copy it.

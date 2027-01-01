@@ -225,6 +225,22 @@ class TestGateIsHonest(PipelineCase):
             self.assertFalse(any("free for commercial" in n for n in record["notes"]))
 
 
+class TestLodThatStops(PipelineCase):
+    def test_it_is_said(self) -> None:
+        self.python(
+            "import bmesh\nm = bpy.data.meshes.new('m'); bm = bmesh.new()\n"
+            "for i in range(150):\n"
+            "    v = [bm.verts.new((i + x, y, z)) for x, y, z in ((0, 0, 0), (.5, 0, 0), (0, .5, 0), (0, 0, .5))]\n"
+            "    for a, b, c in ((0, 2, 1), (0, 1, 3), (1, 2, 3), (2, 0, 3)): bm.faces.new((v[a], v[b], v[c]))\n"
+            "bm.to_mesh(m); o = bpy.data.objects.new('SK_Torn', m); bpy.context.scene.collection.objects.link(o)\n"
+            "o.data.uv_layers.new(name='UVMap')"
+        )
+        made = self.call("mesh_generate_lods", object_name="SK_Torn", ratios=[1, 0.25, 0.05])
+        stopped = [x for x in made["lods"][1:] if x["triangles"] > 600 * x["ratio"] * 1.15 + 20]
+        self.assertTrue(stopped, made["lods"])
+        self.assertEqual(len([w for w in made["warnings"] if "stopped at" in w]), len(stopped))
+
+
 class TestAttachedAndMixedMeshes(PipelineCase):
     """Cases that a review of 0.3.0 broke before the release."""
 

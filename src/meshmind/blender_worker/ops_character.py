@@ -19,6 +19,7 @@ from mathutils.bvhtree import BVHTree  # type: ignore[import-not-found]
 from mathutils.kdtree import KDTree  # type: ignore[import-not-found]
 
 import bone_roles  # type: ignore[import-not-found]
+import solid as cubes  # type: ignore[import-not-found]
 from ops_games_pc import (  # type: ignore[import-not-found]
     _asset_name,
     _contact_sheet,
@@ -43,6 +44,8 @@ TEMPLATES = ("biped", "quadruped", "bird", "chains")
 SNOUT = "MeshMind_Snout"  # only while the weights are made
 JOINT_PROP = "meshmind_joint"
 GARMENT_PROP = "meshmind_garment"
+PART_LAYER = "meshmind_part"  # bone that each vertex of a rebuilt body belongs to
+PART_PROP = "meshmind_parts"
 
 # ---------------------------------------------------------------- landmarks
 
@@ -559,6 +562,222 @@ def _moves_bones(action: Any) -> bool:
     return any(c.data_path.startswith("pose.") for layer in action.layers for strip in layer.strips for bag in strip.channelbags for c in bag.fcurves)
 
 
+def _tree_distance(names: list[str], parent_of: dict[str, str | None]) -> Any:
+    """Steps between bones in the skeleton. The shoulder counts as the chest."""
+    def line(name: str | None) -> list[str]:
+        out = []
+        while name and name != "Root":
+            if not name.startswith("Shoulder"):
+                out.append(name)
+            name = parent_of.get(name)
+        return [*out, "Root"]
+
+    lines = [line(n) for n in names]
+    steps = np.zeros((len(names), len(names)), dtype=int)
+    for i, a in enumerate(lines):
+        for j, b in enumerate(lines):
+            steps[i, j] = min(a.index(x) + b.index(x) for x in a if x in b)
+    return steps
+
+
+def op_mesh_rebuild(params: dict[str, Any]) -> dict[str, Any]:
+    """A closed body from a torn one: holes filled, parts that only touch set apart, thin tufts taken off."""
+    _load_or_reset_blend(params.get("blend_in"))
+    obj = _get_object(str(params["object_name"]))
+    if _is_helper(obj.name) or _lod_level(obj.name):
+        raise ValueError(f"'{obj.name}' is a helper or a LOD: pass the body itself.")
+    if obj.find_armature() is not None:
+        raise ValueError(f"'{obj.name}' has a skeleton. Rebuild the body first, and make the skeleton after.")
+    name, template = obj.name, _template(params)
+    if bpy.data.objects.get(f"{name}_High"):
+        raise ValueError(f"'{name}_High' already exists: this body was rebuilt. Start from the file before it.")
+    points = _world_vertices(obj)
+    low, high = points.min(axis=0), points.max(axis=0)
+    tall = float(high[2] - low[2])
+    chains = params.get("chains") or []
+    center = _center(points, params.get("landmarks"))
+    marks, guessed = _all_landmarks(params, template, points)
+    bones = [b for b in _bones_of(template, marks) + _chain_bones(chains, center) if not b[0].startswith("Shoulder")]
+    if not bones:
+        raise ValueError("The template 'chains' needs at least one chain.")
+    size = float(params.get("voxel_m") or max(high - low) / 340)
+    margin = 8 * size
+    shape = np.ceil((high - low + 2 * margin) / size).astype(int) + 1
+    if int(np.prod(shape)) > cubes.MAX_CELLS:
+        raise ValueError(f"voxel_m {size:.4f} makes {int(np.prod(shape)) / 1e6:.0f} million cubes: use a larger one.")
+    start = low - margin
+    obj.data.calc_loop_triangles()
+    corners = np.empty(len(obj.data.loop_triangles) * 3, dtype=np.int64)
+    obj.data.loop_triangles.foreach_get("vertices", corners)
+    shell = cubes.rasterize(points[corners.reshape(-1, 3)], start, size, shape)
+
+    names = [b[0] for b in bones]
+    lines = [(np.array(b[2]), np.array(b[3])) for b in bones]
+    chained = {b[0] for b in _chain_bones(chains, center)}
+    limbs = [n in chained or not re.match(r"Hips|Spine|Chest|Neck|Head", n) for n in names]
+    # Hands, feet and tips may be thinner than a cube: only the rest has to be inside.
+    sure = [line for n, line in zip(names, lines) if not re.match(r"Hand|Foot|Toe|Head|FrontFoot", n) and (n not in chained or template == "chains")]
+    inner = np.array([a + (b - a) * t for a, b in sure for t in (0.1, 0.3, 0.5, 0.7, 0.9)])
+    cells = np.clip(((inner - start) / size).astype(int), 0, shape - 1)
+    body, hole, share = cubes.fill(shell, cells, 9)
+    warnings = []
+    if share < 0.7:
+        raise ValueError(
+            f"Only {share:.0%} of the skeleton is inside the body after closing holes of {hole * size * 100:.0f} cm. Open the picture of "
+            "rig_landmarks: points outside the body? Correct them. Points right? The mesh has larger holes: close them first."
+        )
+    if share < 0.9:
+        warnings.append(f"{1 - share:.0%} of the skeleton stayed outside the body: look at the landmarks, and for a part that came out flat.")
+
+    thick = cubes.thickness(lines, body, start, size, tall * 0.008, tall * 0.16)
+    for i, n in enumerate(names):
+        # From its middle, a fist or a foot is thinner than it is: the gaps between the fingers are near.
+        if re.match(r"Hand|Foot|Toe|FrontFoot", n) and (before := next(b[1] for b in bones if b[0] == n)) in names:
+            thick[i] = max(thick[i], thick[names.index(before)] * 1.2)
+    spots = np.argwhere(body)
+    belongs, share_of = cubes.label(spots * size + start + size / 2, lines, thick, limbs)
+    which = np.full(tuple(shape), -1, dtype=np.int16)
+    core = share_of < 0.45
+    which[tuple(spots[core].T)] = belongs[core]
+    which = cubes.grow(body, which)
+    grown = which[tuple(spots.T)]
+    belongs = np.where(grown >= 0, grown, belongs)
+    which[tuple(spots.T)] = belongs
+    parents = {b[0]: b[1] for b in _bones_of(template, marks) + _chain_bones(chains, center)}
+    apart = _tree_distance(names, parents) >= 3
+    cuts = apart.copy()
+    for i, a in enumerate(names):  # an arm that hangs beside the ribs is loose from there up to the armpit
+        for k, b in enumerate(names):
+            if (a.startswith("UpperArm") and b == "Spine") or (a.startswith("LowerArm") and b == "Chest"):
+                cuts[i, k] = cuts[k, i] = True
+    gap = cubes.part(body, which, cuts) if params.get("separate", True) else np.zeros_like(body)
+    body &= ~gap
+
+    off = float(params.get("tufts_off_m") or 0)
+    if off > 0:
+        fine = body & False
+        ends = [i for i, n in enumerate(names) if re.match(r"Hand|Foot|Toe|FrontFoot", n) or n in set(params.get("keep_bones") or [])]
+        unknown = set(params.get("keep_bones") or []) - set(names)
+        if unknown:
+            raise ValueError(f"keep_bones: no bone called {', '.join(sorted(unknown))}. Bones: {', '.join(names)}.")
+        stays = np.isin(belongs, ends) | (share_of < 0.7)  # the core of a limb thinner than the tufts
+        where = spots * size + start + size / 2
+        if "head" in marks and template == "biped":  # the face
+            head, top = np.array(marks["head"]), np.array(marks["head_top"])
+            long = float(np.linalg.norm(top - head))
+            up = (where[:, 2] - head[2]) / max(long, 1e-6)
+            stays |= (where[:, 1] < head[1] - long * 0.3) & (up > -0.5) & (up < 0.75) & (np.abs(where[:, 0] - head[0]) < long * 0.55)
+        for ball in params.get("keep") or []:
+            for flip in (1, -1) if ball.get("mirror", True) else (1,):
+                middle = np.array([center + (float(ball["center"][0]) - center) * flip, *map(float, ball["center"][1:])])
+                stays |= np.linalg.norm(where - middle, axis=1) < float(ball["radius"])
+        fine[tuple(spots.T)] = stays
+        body = (cubes.opened(body, off / size) | (body & fine)) & ~gap
+    # One body: crumbs go away, and so do the hollows inside.
+    seed = np.zeros_like(body)
+    inside = cells[body[tuple(cells.T)]]
+    if not len(inside):
+        raise ValueError("Nothing was left of the body: tufts_off_m is larger than the body is thick.")
+    seed[tuple(inside.T)] = True
+    whole = int(body.sum())
+    body = ~cubes.outside(cubes.flood(body, seed))
+    lost = 1 - int(body.sum()) / max(whole, 1)
+    if lost > 0.02:
+        warnings.append(f"{lost:.0%} of the body was loose and went away. A hand, an ear or the tail may be missing: look at it.")
+
+    field = np.where(body, cubes.near(~body, 4) - 0.5, 0.5 - cubes.near(body, 4)).astype(np.float32)
+    field = cubes.smooth(field, 1.1)
+    if gap.any():  # smoothing would close the cut again
+        keep_open = (cubes.near(gap, 2) <= 2) & ~body
+        field[keep_open] = np.minimum(field[keep_open], -0.4)
+    verts, faces = cubes.surface(field)
+    data = bpy.data.meshes.new(f"{name}_Body")
+    data.from_pydata((verts * size + start + size / 2).tolist(), [], faces.tolist())
+    data.polygons.foreach_set("use_smooth", [True] * len(data.polygons))
+    data.update()
+    obj.name = f"{name}_High"
+    new = bpy.data.objects.new(name, data)
+    for collection in obj.users_collection:
+        collection.objects.link(new)
+    target = int(params.get("target_tris", 15000))
+    if len(data.polygons) > target:
+        mod = new.modifiers.new("MeshMind_Decimate", "DECIMATE")
+        mod.ratio = target / len(data.polygons)
+        _ensure_single_selection(new)
+        bpy.ops.object.modifier_apply(modifier=mod.name)
+    data = new.data
+    bm = bmesh.new()
+    try:
+        bm.from_mesh(data)
+        # Reducing leaves a few triangles without area, and exporters drop them.
+        bmesh.ops.dissolve_degenerate(bm, dist=size * 0.02, edges=bm.edges[:])
+        bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 3])
+        bm.to_mesh(data)
+        broken = sum(len(e.link_faces) != 2 for e in bm.edges)
+    finally:
+        bm.free()
+    mine = _world_vertices(new)
+    normals = np.array([v.normal for v in data.vertices])
+    owner, _ = cubes.label(mine, lines, thick, limbs)
+    for deep in (2.5, 1.5, 0.7):  # the cube under each vertex knows its bone
+        under = np.clip(((mine - normals * size * deep - start) / size).astype(int), 0, shape - 1)
+        found = which[tuple(under.T)]
+        owner = np.where(found >= 0, found, owner)
+    joined = 0
+    if params.get("separate", True):
+        owner, joined = cubes.settle(owner, _edges(new), apart)
+    if joined > len(data.edges) * 0.002:  # a few are left at the end of every cut
+        warnings.append(
+            f"Parts far apart in the skeleton are still joined at {joined} edges: they will pull each other. Look at it with "
+            "rig_pose_test, arms_up. Where the body crosses itself, correct the landmarks of that limb."
+        )
+    layer = data.attributes.new(PART_LAYER, "INT", "POINT")
+    layer.data.foreach_set("value", owner.astype(np.int32))
+    new[PART_PROP] = json.dumps(names)
+    _set_sources(new, _get_sources(obj))
+    if broken:
+        warnings.append(f"{broken} edges are still open or shared: run mesh_repair.")
+    _save_blend(params.get("blend_out"))
+    return {
+        "object_name": new.name, "high_object": obj.name, "triangles": len(data.polygons), "broken_edges": broken,
+        "voxel_m": round(size, 5), "holes_closed_up_to_m": round(hole * size, 4), "cubes_cut_between_parts": int(gap.sum()), "edges_still_joined": joined,
+        "guessed": guessed, "warnings": warnings,
+        "next": f"Look at it from all sides in clay. Then uv_unwrap_and_pack, bake_pbr_maps with high_object {obj.name}, "
+                "and rig_create with the same landmarks and chains.",
+    }
+
+
+def _keep_parts_apart(obj: Any, armature: Any) -> int:
+    """In a rebuilt body, a hand beside the thigh does not pull it: the weights of bones far away in the skeleton go."""
+    layer = obj.data.attributes.get(PART_LAYER)
+    if layer is None or PART_PROP not in obj:
+        return 0
+    parts = json.loads(obj[PART_PROP])
+    names = [b.name for b in armature.data.bones if b.use_deform]
+    parents = {b.name: b.parent.name if b.parent else None for b in armature.data.bones}
+    known = [p if p in names else None for p in parts]
+    every = sorted({p for p in known if p} | set(names))
+    steps = _tree_distance(every, parents)
+    owner = np.empty(len(obj.data.vertices), dtype=np.int32)
+    layer.data.foreach_get("value", owner)
+    weights, changed = _read_weights(obj, names), 0
+    columns = [every.index(n) for n in names]
+    for i, bone in enumerate(known):
+        rows = np.nonzero(owner == i)[0]
+        if bone is None or not len(rows):
+            continue
+        far = steps[every.index(bone), columns] >= 3
+        taken = weights[rows][:, far].sum(axis=1)
+        changed += int((taken > 0.01).sum())
+        mine = weights[rows]
+        mine[:, far] = 0
+        mine[mine.sum(axis=1) < 1e-3, names.index(bone)] = 1.0
+        weights[rows] = mine
+    if changed:
+        _write_weights(obj, names, _limit(weights))
+    return changed
+
+
 def op_rig_create(params: dict[str, Any]) -> dict[str, Any]:
     _load_or_reset_blend(params.get("blend_in"))
     template = _template(params)
@@ -639,6 +858,9 @@ def op_rig_create(params: dict[str, Any]) -> dict[str, Any]:
             report[obj.name] = _automatic_weights(obj, armature)
     if snout:
         _give_to_head(armature, meshes)
+    for obj in meshes:
+        if obj.name not in rigid and (freed := _keep_parts_apart(obj, armature)):
+            report[obj.name]["freed_from_far_bones"] = freed
     _save_blend(params.get("blend_out"))
     warnings = []
     if dropped:
@@ -2049,6 +2271,7 @@ def _joint_clip(obj: Any, joint: dict[str, Any], name: str, seconds: float) -> N
 OPERATIONS = {
     "rig_landmarks": op_rig_landmarks,
     "rig_create": op_rig_create,
+    "mesh_rebuild": op_mesh_rebuild,
     "rig_rename_bones": op_rig_rename_bones,
     "rig_transfer_weights": op_rig_transfer_weights,
     "rig_pose_test": op_rig_pose_test,

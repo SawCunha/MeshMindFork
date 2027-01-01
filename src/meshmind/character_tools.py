@@ -53,6 +53,22 @@ TOOLS: tuple[tuple[str, str, dict[str, Any], list[str], bool], ...] = (
         ["output_dir", "blend_in"], False,
     ),
     (
+        "mesh_rebuild",
+        "Make one closed body from a torn mesh, such as the draft of an AI model: closes holes, sets apart parts that only "
+        "touch (a hand and the thigh, the tail and a leg) by the skeleton, takes off fused tufts of fur, and reduces. No AI. "
+        "Call rig_landmarks first and pass the same points, with the tail in chains. The old mesh stays as <name>_High, to "
+        "bake color and relief from. The new one has no UV and no skeleton.",
+        {**SCENE, "object_name": TEXT, "template": TEMPLATE, "landmarks": LANDMARKS, "chains": CHAINS,
+         "target_tris": {"type": "integer", "default": 15000},
+         "tufts_off_m": {"type": "number", "default": 0, "description": "Takes off what is thinner than twice this: 0.022 for the fur of a 1.8 m character. 0 keeps everything. Hands, feet and face always stay."},
+         "keep_bones": {"type": "array", "items": TEXT, "description": "Thin parts that stay when tufts go: [\"Ear_L\", \"Ear_R\"]."},
+         "keep": {"type": "array", "items": {"type": "object", "properties": {"center": POINT, "radius": NUMBER, "mirror": {"type": "boolean", "default": True}}, "required": ["center", "radius"]},
+                  "description": "Balls where thin parts stay: horns, a jewel, glasses."},
+         "separate": {"type": "boolean", "default": True, "description": "false keeps together parts that touch."},
+         "voxel_m": {"type": "number", "description": "Smallest detail. Default: size / 340."}},
+        ["object_name", "blend_in", "blend_out"], True,
+    ),
+    (
         "rig_create",
         "Create the skeleton and the weights of a character or creature, at most 4 bones per vertex. No AI. Call "
         "rig_landmarks first, and rig_pose_test after. Before LODs.",
