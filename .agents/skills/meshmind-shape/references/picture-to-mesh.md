@@ -7,17 +7,31 @@ For what is hard to describe in measures: rocks, statues, creatures, plants, or 
 1. `meshmind:neural_list_backends`. Use one with `available: true`. None? Say that a generator has to be installed, point to `docs/neural.md` of the MeshMind repository, and do not promise a date or a result.
 2. **Whose picture is it?** The license goes in `image_license_id`: `own-work` when the user made it, the license when it came from a site, nothing when nobody knows. Without it the asset is recorded as not cleared for commercial use, until the user says it: `source_licenses` in `asset_export`.
 3. **Cut out the background.** The official Pixal3D and TRELLIS.2, and TripoSR, remove it with a model that is not for commercial use, so MeshMind refuses a picture without transparency for them. With `rembg` installed it cuts by itself. Without it, ask the user for a PNG with a transparent background.
-4. The whole object has to be in the picture, from the front and a little above, with soft light. What the picture does not show is invented.
+4. The whole object has to be in the picture, from the front and a little above, with soft light. What the picture does not show is invented: a second picture, of the back, avoids it. See **Several pictures, one model**.
 
 The official Pixal3D and TRELLIS.2 also write the GLB with a library that is not for commercial use (`nvdiffrast`), and are refused for it. `commercial_safe_as_configured` in `neural_list_backends` tells which one is installed. The answer is not to accept the license: point the user to the versions without it, in `docs/neural.md` of the MeshMind repository.
 
 `accept_restricted_license` is for the user to decide, after reading what it means: the asset cannot be sold. Never pass it to get past an error.
 
+## Several pictures, one model
+
+Two sides of a character in the same picture come out as **two characters**. We saw it: a sheet with the front and the back of a wolf became two wolves side by side, joined at the hands. [measured]
+
+1. **One file with several sides** (front and back, a turnaround)? `meshmind:neural_split_views` with `views` in the order of the figures, left to right: `["front", "back"]`. It writes one picture per side, at the same scale. Open each one. When hands or feet touch in the sheet, the cut goes through them, and it warns: ask the user for a sheet with space between the figures.
+2. **Separate files?** Use them as they are. They have to be the same character in the same pose, with the same clothes. Two poses of it are two models.
+3. **Names.** They are of who looks at the front. In `right` the face looks to the left of the picture, and in `left` to the right. Swapping them mirrors the marks of the body. Not sure? Ask.
+4. `meshmind:neural_generate_asset` with the front in `image_path` and the rest in `views`: `{"back": "wolf_back.png", "right": "wolf_right.png"}`. The front is always needed, and the back is the one that helps most. [proposal]
+5. It needs a backend with `takes_views_as_configured: true` in `meshmind:neural_list_backends`. The others are refused instead of ignoring pictures. None has it? Point to trellis.cpp in `docs/neural.md` of the MeshMind repository. Until then, generate from the front alone and tell the user that the back is invented.
+
+A picture that shows more than one figure is refused. Different objects go to `meshmind:neural_slice_prop_sheet`. A pair of boots, or one object that only looks like two, goes with `several_objects: true`.
+
+**A character that will move** needs space around it, in every picture: arms open, away from the body, hands open with the fingers apart, legs apart, tail away from the legs. What touches in the picture is born joined in the mesh. In that wolf the hands were joined to the thighs, and raising the arms pulled the skin of the legs. [measured] The user has only a picture with the arms down? Say this before generating.
+
 ## Generate
 
-`meshmind:neural_generate_asset` with `image_path`, `output_path`, `backend_id`, `image_license_id`, `seed`, `name` and `blend_out`. It takes minutes, and the first run also downloads gigabytes.
+`meshmind:neural_generate_asset` with `image_path`, `views` when there are other sides, `output_path`, `backend_id`, `image_license_id`, `seed`, `name` and `blend_out`. It takes minutes, and the first run also downloads gigabytes.
 
-Preview with `meshmind:render_preview_views` in `clay` and in `lit`. The front of the object looks to -Y, which is `angles_deg: [270]`. Look at the back and the underside: that is where it goes wrong. A bad shape is not fixed by finishing: try another `seed`, or a better picture. Three attempts, and then show the best one and say what is wrong.
+Preview with `meshmind:render_preview_views` in `clay` and in `lit`. The front of the object looks to -Y, which is `angles_deg: [270]`. **Count the bodies:** two means that the picture had two sides in it. Look at the back and the underside: that is where it goes wrong. With `views`, compare each side with its picture, and look for a face on the back or a side that came mirrored. A bad shape is not fixed by finishing: try another `seed`, or a better picture. Three attempts, and then show the best one and say what is wrong.
 
 **One model at a time.** Two AI models together fill the memory of the video card and can freeze the computer.
 

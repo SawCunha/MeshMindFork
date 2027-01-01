@@ -10,7 +10,7 @@ These subjects, whenever the request does not answer them. **Never fill them wit
 | :-- | :-- | :-- |
 | **Use** | Engine, kind of game, and how close the camera gets: in the hand, across the room, far away | What the request hints at |
 | **Look** | Realistic or stylized, new or worn, real size or what it has to fit | A picture of reference, if the user has one |
-| **Picture**, when one is sent | Whose it is and its license, and whether it is the model to copy or only an idea | "Did you make it?" A picture from the web without a license leaves the asset out of commercial use |
+| **Picture**, when one is sent | Whose it is and its license, and whether it is the model to copy or only an idea, and which sides it shows: several sides make one model | "Did you make it?" A picture from the web without a license leaves the asset out of commercial use |
 | **Texture** | Each material by name, and where its texture comes from: files of the user, a CC0 set to be found, a procedural one, or flat color | Two or three options per material, in words: "old gray-brown boards" or "clean dark oak" |
 | **Separation** | Which parts move, come off or are changed in the game, how (turns, slides, comes off), and whether somebody else will animate | The usual parts of the object: the lid of a chest, the drawer of a table |
 

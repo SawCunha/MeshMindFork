@@ -8,7 +8,8 @@ Nothing here has a silent default. Skip what the request or the project already 
 
 | Subject | What has to be known | Suggest |
 | :-- | :-- | :-- |
-| **Creature** | Which animal, person or invention; adult or young; body like a person or like the animal | What the request hints at, with a picture of reference |
+| **Creature** | Which animal, person or invention; adult or young; body like a person or like the animal | What the request hints at |
+| **Pictures** | Which sides the user has: front, back, right, left. Same pose in all, arms open and hands away from the body | The front and the back. One file with several sides is fine: it is cut first. They make one model, never one per side |
 | **Legs** | Stands on the whole foot, on the toes, or on four legs | Whole foot, when human clips will be used |
 | **Style** | Realistic, half realistic or stylized. It changes fur, face and texture | The style of the other assets of the project |
 | **Engine and platform** | Which engine and version, which render pipeline, PC, console or phone, weakest machine | What the project shows |

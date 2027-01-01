@@ -1,4 +1,5 @@
 [
+  {"query": "tenho essa imagem com a frente e as costas do meu lobo, transforma em um modelo 3D só", "skill": "meshmind-shape", "holdout": false},
   {"query": "faz um baú de madeira pro meu rpg", "skill": "meshmind-asset", "holdout": false},
   {"query": "Crie uma mesa de centro com uma gaveta que abre, para um jogo de terror em primeira pessoa", "skill": "meshmind-asset", "holdout": false},
   {"query": "I need a sci-fi crate for my Unity game, around 1 m tall", "skill": "meshmind-asset", "holdout": false},

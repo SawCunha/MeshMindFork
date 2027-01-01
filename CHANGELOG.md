@@ -32,6 +32,14 @@ Personagens, criaturas e partes que se movem: skill, ferramentas e conferência.
 - Nenhum dos geradores da Fase 2 cria esqueleto. A skill lista os outros modelos abertos e por que ficaram de fora.
 - O Kimodo não abre com pouca memória livre no computador, para não travá-lo.
 
+**Várias imagens, um modelo**
+
+- Frente, costas e lados do mesmo personagem entram juntos em `neural_generate_asset`, com `views`, e saem como **um** modelo. Antes, uma folha com duas vistas virava dois personagens.
+- `neural_split_views` corta a folha em uma imagem por lado, na mesma escala, mesmo quando as mãos se encostam. Nesse caso, avisa.
+- Uma imagem com mais de uma figura é recusada antes de usar a placa de vídeo. Um gerador que só lê uma imagem recusa os outros lados, em vez de ignorá-los.
+- Funciona com o trellis.cpp (MIT, sem partes não comerciais) e com o Pixal3D. [docs/neural.md](docs/neural.md) mostra como ligar.
+- A skill pede braços abertos e mãos longe do corpo: o que se encosta na imagem nasce colado na malha.
+
 **Limite de polígonos combinado, não imposto**
 
 - Em `character` e `boss`, o número do perfil virou sugestão: passar dele gera aviso, não erro.

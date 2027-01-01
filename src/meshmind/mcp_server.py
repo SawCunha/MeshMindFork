@@ -18,12 +18,14 @@ from meshmind.geometry_qa import compute_hausdorff_distance, detect_floaters
 from meshmind.gltf_check import inspect_glb
 from meshmind.neural import (
     ALLOWED_BG_REMOVERS,
+    VIEWS,
     NeuralRegistry,
     NeuralRequest,
     check_image_similarity,
     compute_chamfer_distance,
     create_default_registry,
     slice_prop_sheet,
+    split_views,
 )
 from meshmind.neural import character as character_models
 from meshmind.neural.pictures import is_turned, open_rgba
@@ -196,7 +198,8 @@ class MeshMindMCPServer:
             _tool_spec(
                 "neural_generate_asset",
                 "Generate a raw 3D mesh from an image or text prompt using a registered Phase 2 neural "
-                "adapter plugin. Enforces MIT background removal (birefnet-lite/rembg) and explicit "
+                "adapter plugin. Several pictures of the same object, one per side, make ONE model: the front in "
+                "image_path, the others in views. Enforces MIT background removal (birefnet-lite/rembg) and explicit "
                 "opt-in for restricted backends (sf3d, hunyuan3d). Pass a picture with a transparent "
                 "background: some backends remove it with a non-commercial model. Generated meshes must still pass "
                 "through the Blender repair/retopo/UV/bake/Quality Gate pipeline. If another AI model has the video "
@@ -209,7 +212,19 @@ class MeshMindMCPServer:
                         "description": "How long to wait for another AI model to leave the video card before answering.",
                     },
                     "output_path": {"type": "string"},
-                    "image_path": {"type": "string"},
+                    "image_path": {"type": "string", "description": "One object, seen from the front. Never a sheet with several sides."},
+                    "views": {
+                        "type": "object",
+                        "properties": {view: {"type": "string"} for view in VIEWS if view != "front"},
+                        "additionalProperties": False,
+                        "description": "Pictures of other sides of the same object, for a backend with "
+                        "takes_views_as_configured. right is the side at the right of who looks at the front: the face looks to the left of the picture.",
+                    },
+                    "several_objects": {
+                        "type": "boolean",
+                        "default": False,
+                        "description": "The picture is right: what looks like several figures is one asset.",
+                    },
                     "prompt": {"type": "string"},
                     "seed": {"type": "integer"},
                     "background_remover": {
@@ -313,6 +328,30 @@ class MeshMindMCPServer:
                 required=["image_path", "output_dir", "rows", "cols"],
             ),
             self._handle_neural_slice_prop_sheet,
+        )
+        self._register(
+            _tool_spec(
+                "neural_split_views",
+                "Cut a picture that shows several sides of ONE character or object (front and back, a turnaround) into one "
+                "picture per side, at the same scale. No AI. The result goes to neural_generate_asset in views. For "
+                "different objects use neural_slice_prop_sheet.",
+                {
+                    "image_path": {"type": "string"},
+                    "output_dir": {"type": "string"},
+                    "views": {
+                        "type": "array", "minItems": 2,
+                        "items": {"type": "string", "enum": list(VIEWS)},
+                        "description": "The side of each figure, from left to right and then the next row. right is the "
+                        "side at the right of who looks at the front: the face looks to the left of the picture.",
+                    },
+                    "name": {"type": "string", "default": "view", "description": "Start of the file names."},
+                },
+                required=["image_path", "output_dir", "views"],
+            ),
+            lambda args: split_views(
+                Path(args["image_path"]), Path(args["output_dir"]),
+                views=[str(v) for v in args["views"]], name=str(args.get("name", "view")),
+            ),
         )
         self._register(
             _tool_spec(
@@ -1083,6 +1122,8 @@ class MeshMindMCPServer:
             background_remover=str(args.get("background_remover", "birefnet-lite")),
             pixel_match=bool(args.get("pixel_match", False)),
             prop_sheet=bool(args.get("prop_sheet", False)),
+            views={str(view): Path(str(path)) for view, path in (args.get("views") or {}).items()},
+            several_objects=args.get("several_objects") is True,
             # Only a real true: the text "false" is also true for bool().
             accept_restricted_license=args.get("accept_restricted_license") is True,
         )
@@ -1108,19 +1149,23 @@ class MeshMindMCPServer:
             sources[0]["commercial_safe"] = "false"
         if req.seed is not None:
             sources[0]["seed"] = str(req.seed)
-        if req.image_path is not None:
+        unknown = False
+        for view, path in ({"front": req.image_path, **req.views} if req.image_path is not None else {}).items():
             picture = {
                 "kind": "image",
-                "file": req.image_path.name,
+                "file": path.name,
                 "license": str(args.get("image_license_id") or "unknown"),
             }
             if args.get("image_source_url"):
                 picture["url"] = str(args["image_source_url"])
+            if req.views:
+                picture["view"] = view
             sources.append(picture)
-            if picture["license"] == "unknown":
-                payload["warnings"].append(
-                    "No image_license_id: the export will be recorded as not cleared for commercial use."
-                )
+            unknown = unknown or picture["license"] == "unknown"
+        if unknown:
+            payload["warnings"].append(
+                "No image_license_id: the export will be recorded as not cleared for commercial use."
+            )
         # The record goes with the mesh, for whoever imports it later with scene_import_mesh.
         _record_path(raw).write_text(json.dumps({"sources": sources}, indent=2) + "\n", encoding="utf-8")
 

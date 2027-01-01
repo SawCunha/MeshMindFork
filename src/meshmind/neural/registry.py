@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,7 @@ from meshmind.neural.base import (
     validate_background_remover,
 )
 from meshmind import gpu
+from meshmind.neural.views import check_views, count_figures
 from meshmind.neural.subprocess_adapter import SubprocessNeuralAdapter
 
 BUILTIN_BACKENDS: tuple[BackendSpec, ...] = (
@@ -41,6 +43,7 @@ BUILTIN_BACKENDS: tuple[BackendSpec, ...] = (
         restricted_background_remover="briaai/RMBG-2.0",
         restricted_exporter="nvdiffrast",
         env_var="MESHMIND_PIXAL3D_CMD",
+        supports_views=True,
         supports_pixel_match=True,
         supports_prop_sheets=True,
         recommended=True,
@@ -48,11 +51,11 @@ BUILTIN_BACKENDS: tuple[BackendSpec, ...] = (
     BackendSpec(
         id="trellis2",
         name="TRELLIS.2",
-        description="4B image-to-3D mesh + full PBR GLB. The official repository has no command line: use one of the versions in docs/neural.md, or a wrapper script.",
+        description="4B image-to-3D mesh + full PBR GLB. The official repository has no command line: use trellis.cpp, which also reads several sides of one object, or another version in docs/neural.md.",
         modalities=("image",),
         output_format="glb",
         vram_gb=24,
-        hardware="NVIDIA GPU (>= 24 GB VRAM)",
+        hardware="NVIDIA GPU, >= 24 GB VRAM (official); less with the versions in docs/neural.md",
         license=BackendLicenseInfo(
             license_id="MIT",
             commercial_safe=True,
@@ -69,6 +72,7 @@ BUILTIN_BACKENDS: tuple[BackendSpec, ...] = (
         restricted_background_remover="briaai/RMBG-2.0",
         restricted_exporter="nvdiffrast",
         env_var="MESHMIND_TRELLIS2_CMD",
+        supports_views=True,
         supports_pixel_match=True,
         supports_prop_sheets=False,
         recommended=True,
@@ -210,8 +214,9 @@ class NeuralRegistry:
                     else f"No local adapter plugin installed. Set {spec.env_var} when configured."
                 )
             )
-            as_configured = None
+            as_configured = takes_views = None
             if available:
+                takes_views = spec.supports_views and getattr(adapter, "takes_views", lambda: False)()
                 exporter = getattr(adapter, "restricted_exporter", lambda: None)()
                 as_configured = spec.license.commercial_safe and exporter is None
             if commercial_only and as_configured is False:
@@ -219,6 +224,7 @@ class NeuralRegistry:
             entry = spec.to_dict()
             # The same generator can be installed with or without its non-commercial parts.
             entry["commercial_safe_as_configured"] = as_configured
+            entry["takes_views_as_configured"] = takes_views
             entry["available"] = available
             entry["unavailable_reason"] = None if available else reason
             items.append(entry)
@@ -243,6 +249,24 @@ class NeuralRegistry:
             raise ValueError(f"Backend '{spec.id}' requires image_path or prompt.")
         if has_image and not Path(request.image_path).is_file():  # type: ignore[arg-type]
             raise FileNotFoundError(f"Input image not found: {request.image_path}")
+
+        views = dict(request.views)
+        if views:
+            if not has_image:
+                raise ValueError("views are the other sides of image_path: pass the front there.")
+            front = Path(request.image_path)  # type: ignore[arg-type]
+            views = {view: path for view, path in check_views({**views, "front": front}).items() if view != "front"}
+            if not spec.supports_views:
+                raise ValueError(f"Backend '{spec.id}' reads one picture only. Use one with supports_views.")
+        if has_image and not (request.several_objects or request.prop_sheet):
+            for view, path in {"front": request.image_path, **views}.items():
+                figures = count_figures(Path(path))  # type: ignore[arg-type]
+                if figures is not None and figures > 1:
+                    raise ValueError(
+                        f"The {view} picture shows {figures} figures, and the model would come out with {figures} bodies. Sides of one "
+                        "character? Cut them with neural_split_views and pass views. Different objects? "
+                        "neural_slice_prop_sheet. Meant to be one asset, like a pair of boots? several_objects."
+                    )
 
         warnings: list[str] = []
         if spec.license.restrictions:
@@ -273,17 +297,8 @@ class NeuralRegistry:
                 metadata={"background_remover": bg_remover},
             )
 
-        normalized_request = NeuralRequest(
-            backend_id=spec.id,
-            output_path=request.output_path,
-            image_path=request.image_path,
-            prompt=request.prompt,
-            seed=request.seed,
-            background_remover=bg_remover,
-            pixel_match=request.pixel_match,
-            prop_sheet=request.prop_sheet,
-            accept_restricted_license=request.accept_restricted_license,
-            extra=dict(request.extra),
+        normalized_request = replace(
+            request, backend_id=spec.id, background_remover=bg_remover, views=views, extra=dict(request.extra),
         )
         try:
             with gpu.turn(spec.name, wait_seconds):
