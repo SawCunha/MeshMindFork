@@ -1808,6 +1808,9 @@ def _render_views(params: dict[str, Any]) -> dict[str, Any]:
     scene.render.resolution_x = int(res_x)
     scene.render.resolution_y = int(res_y)
     scene.render.image_settings.file_format = "PNG"
+    if params.get("transparent"):
+        scene.render.film_transparent = True
+        scene.render.image_settings.color_mode = "RGBA"
     if hasattr(scene.view_settings, "view_transform"):
         scene.view_settings.view_transform = "Standard" if mode in {"normals", "culling_magenta"} else "AgX"
 
@@ -1822,7 +1825,7 @@ def _render_views(params: dict[str, Any]) -> dict[str, Any]:
             meshes.append(obj)
     if not meshes:
         raise ValueError(f"The scene has no mesh to render at LOD{lod}.")
-    target, radius = _scene_bounds(meshes)
+    target, radius = params.get("frame") or _scene_bounds(meshes)
     if params.get("evaluated"):
         # Follow the pose, at a distance that does not change from one frame to the next.
         bpy.context.view_layer.update()
@@ -1917,8 +1920,9 @@ def op_asset_export(params: dict[str, Any]) -> dict[str, Any]:
     if fmt not in {"glb", "fbx"}:
         raise ValueError(f"Unsupported export format: {fmt}")
     lods = str(params.get("lods", "auto")).lower()
-    if lods not in {"auto", "all", "lod0"}:
-        raise ValueError(f"Unsupported lods: {lods} (use auto, all or lod0)")
+    alone = re.fullmatch(r"lod(\d+)", lods)
+    if lods not in {"auto", "all"} and alone is None:
+        raise ValueError(f"Unsupported lods: {lods} (use auto, all, or one level: lod0, lod1, ...)")
     warnings: list[str] = []
 
     # Collision meshes belong in the file; a high-poly bake source does not.
@@ -1930,7 +1934,12 @@ def op_asset_export(params: dict[str, Any]) -> dict[str, Any]:
     if not meshes:
         raise ValueError("The scene has no mesh to export.")
     extra = [o for o in meshes if _lod_level(o.name)]
-    if extra and (lods == "lod0" or (lods == "auto" and fmt == "glb")):
+    if alone is not None and int(alone.group(1)):
+        level = int(alone.group(1))
+        meshes = [o for o in extra if _lod_level(o.name) == level]
+        if not meshes:
+            raise ValueError(f"The scene has no LOD{level}.")
+    elif extra and (alone is not None or (lods == "auto" and fmt == "glb")):
         # Core glTF has no LOD switch: viewers and engines would draw every level at once.
         meshes = [o for o in meshes if o not in extra]
         warnings.append(
@@ -1973,6 +1982,7 @@ def op_asset_export(params: dict[str, Any]) -> dict[str, Any]:
             use_selection=True,
             # The clips are written from frame 1: a loop would stop for that frame at each turn.
             export_anim_slide_to_zero=True,
+            export_animations=bool(params.get("clips", True)),
         )
     else:
         bpy.ops.export_scene.fbx(
@@ -1984,10 +1994,11 @@ def op_asset_export(params: dict[str, Any]) -> dict[str, Any]:
             axis_forward="-Z",
             axis_up="Y",
             add_leaf_bones=False,
+            bake_anim=bool(params.get("clips", True)),
             # Without a skeleton, a clip belongs to its parts, and not to each object of the file.
             bake_anim_use_all_actions=any(bpy.data.objects[n].type == "ARMATURE" for n in wanted),
-            path_mode="COPY",
-            embed_textures=True,
+            path_mode="COPY" if params.get("textures", True) else "STRIP",
+            embed_textures=bool(params.get("textures", True)),
         )
         if any(_material_images(m) for o in meshes for m in o.data.materials):
             warnings.append(
@@ -1995,7 +2006,7 @@ def op_asset_export(params: dict[str, Any]) -> dict[str, Any]:
             )
     written = [bpy.data.objects[n] for n in wanted]
     rigs = [o for o in written if o.type == "ARMATURE"]
-    clips = [a for a in bpy.data.actions if rigs or any(s.name_display == o.name for s in a.slots for o in written)]
+    clips = [] if not params.get("clips", True) else [a for a in bpy.data.actions if rigs or any(s.name_display == o.name for s in a.slots for o in written)]
     sources = {json.dumps(x, sort_keys=True) for item in [*meshes, *rigs, *clips] for x in _get_sources(item)}
     return {
         "exported_path": str(out_path),

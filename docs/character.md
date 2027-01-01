@@ -20,10 +20,35 @@ Serve para qualquer animal ou criatura, estilo e engine. Peça com as suas palav
 | Escrever uma animação simples, de qualquer criatura | `clip_create` | Não |
 | Ver quadros da animação | `clip_preview` | Não |
 | Porta, tampa, gaveta, roda | `part_set_joint` | Não |
+| Ver a que distância cada LOD entra sem ninguém notar | `lod_compare` | Não |
+| Entregar tudo numa pasta, com um documento para quem vai importar | `asset_handoff` | Não |
 | Esqueleto para uma criatura que as outras não resolvem | `neural_rig_mesh` (UniRig) | Sim |
 | Movimento humano descrito em palavras | `neural_make_motion` (Kimodo) | Sim |
 
 Ainda não há ferramenta para expressões do rosto, gola, bolso e dobras da roupa, cabelo longo, pelo com transparência e simulação de tecido. Isso é trabalho de uma pessoa no Blender.
+
+## LOD e câmera
+
+O que decide o nível é o **tamanho na tela**, e não só a distância. Por isso a ficha pergunta a distância mais perto, a comum e a mais longe, o campo de visão e a altura da tela.
+
+`lod_compare` desenha cada nível no tamanho em que ele aparece no jogo, mede o que mudou no contorno e na cor, e responde com a porcentagem da tela, a distância e os valores da Unity e da Unreal. Também avisa quando um nível aparece demais, economiza pouco ou nunca seria usado. Os limites do que "quase não se nota" são nossos e vêm escritos no resultado.
+
+## Entrega para outra skill ou pessoa
+
+`asset_handoff` escreve uma pasta pronta:
+
+```
+SK_Wolf/
+  SK_Wolf.handoff.md     o documento: medidas, LODs, materiais, esqueleto, clipes, passos, licença
+  SK_Wolf.handoff.json   os mesmos dados, para um programa ler
+  unity/                 um FBX com todos os níveis
+  unreal/                um FBX por nível
+  gltf/                  um GLB, para ver e conferir
+  textures/              inclui o Mask Map da Unity
+  lods/                  a comparação dos níveis
+```
+
+O MeshMind para aí. Quem recebe não precisa conhecê-lo. O documento diz no topo quando o modelo foi reprovado ou quando o uso comercial não está liberado, e sempre diz que ninguém o abriu na engine.
 
 ## O que já foi testado
 

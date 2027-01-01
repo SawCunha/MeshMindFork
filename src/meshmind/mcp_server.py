@@ -16,6 +16,8 @@ from meshmind.blender_bridge import BlenderBridge
 from meshmind.character_tools import TOOLS as CHARACTER_TOOLS
 from meshmind.geometry_qa import compute_hausdorff_distance, detect_floaters
 from meshmind.gltf_check import inspect_glb
+from meshmind.handoff import ENGINES as HANDOFF_ENGINES
+from meshmind.handoff import write_handoff
 from meshmind.neural import (
     ALLOWED_BG_REMOVERS,
     VIEWS,
@@ -63,6 +65,15 @@ SCENE_EDITS = {
     *(name for name, _, _, _, changes in CHARACTER_TOOLS if changes),
 }
 
+CAMERA = {
+    "camera_fov_deg": {"type": "number", "default": 60, "description": "Vertical field of view of the camera of the game."},
+    "screen_height_px": {"type": "integer", "default": 1080},
+    "camera_distances_m": {
+        "type": "array",
+        "items": {"type": "number"},
+        "description": "Nearest, usual and farthest distance of the camera, from the model sheet.",
+    },
+}
 ASSETS_SCHEMA = {
     "type": "array",
     "items": {"type": "string"},
@@ -954,10 +965,12 @@ class MeshMindMCPServer:
                     "object_names": ASSETS_SCHEMA,
                     "lods": {
                         "type": "string",
-                        "enum": ["auto", "all", "lod0"],
+                        "pattern": "^(auto|all|lod[0-9]+)$",
                         "default": "auto",
-                        "description": "auto: every level in FBX, LOD0 only in GLB (glTF has no LOD switch).",
+                        "description": "auto: every level in FBX, LOD0 only in GLB (glTF has no LOD switch). lod1: that level "
+                        "alone, for an engine that wants one file per level.",
                     },
+                    "clips": {"type": "boolean", "default": True, "description": "false leaves the animations out."},
                     "source_licenses": {
                         "type": "object",
                         "additionalProperties": {"type": "string"},
@@ -981,6 +994,62 @@ class MeshMindMCPServer:
                 required=["output_path"],
             ),
             self._handle_asset_export,
+        )
+
+        self._register(
+            _tool_spec(
+                "lod_compare",
+                "Compare the LODs at the size they have on the screen of the game: where each one can come in without being "
+                "noticed, in screen height, distance, and the values of Unity and Unreal, and a picture of both side by side. "
+                "All parts of a character count together. Says when a level does not serve. After mesh_generate_lods.",
+                {
+                    "blend_in": {"type": "string"},
+                    "output_dir": {"type": "string"},
+                    "object_names": ASSETS_SCHEMA,
+                    **CAMERA,
+                    "angles_deg": {"type": "array", "items": {"type": "integer"}, "default": [300, 120]},
+                },
+                required=["blend_in", "output_dir"],
+            ),
+            lambda args: self._run_worker("lod_compare", args),
+        )
+        self._register(
+            _tool_spec(
+                "asset_handoff",
+                "Last step: write the whole delivery in one folder, for another skill, tool or person to import: FBX for Unity "
+                "(every LOD in one file) and for Unreal (one file per level), GLB, textures, and a document that explains itself, "
+                "<name>.handoff.md and .json, with measures, LOD switches, materials, skeleton, clips, steps in the engine, "
+                "license and checks. Exports and runs the Quality Gate by itself.",
+                {
+                    "blend_in": {"type": "string"},
+                    "output_dir": {"type": "string", "description": "A new folder, such as delivery/SK_Wolf."},
+                    "name": {"type": "string", "description": "Final name of the asset: SK_Wolf."},
+                    "engines": {
+                        "type": "array",
+                        "items": {"type": "string", "enum": list(HANDOFF_ENGINES)},
+                        "default": ["unity", "unreal"],
+                        "description": "The GLB goes in any case: the checks read it.",
+                    },
+                    "language": {"type": "string", "enum": ["en", "pt"], "default": "en", "description": "Language of the document."},
+                    "object_names": ASSETS_SCHEMA,
+                    "category": {"type": "string", "default": "prop_medium"},
+                    "profile": {"type": "string", "default": "games_pc"},
+                    "tris_max": {"type": "integer", "minimum": 1, "description": "As in asset_validate."},
+                    "part_limits": {"type": "object", "additionalProperties": {"type": "integer"}},
+                    "looping_clips": {"type": "array", "items": {"type": "string"}, "description": "As in rig_inspect."},
+                    **CAMERA,
+                    "lods_report": {"type": "string", "description": "lods.json of lod_compare, to not measure again."},
+                    "source_licenses": {"type": "object", "additionalProperties": {"type": "string"}, "description": "As in asset_export."},
+                    "license_id": {"type": "string", "description": "As in asset_export."},
+                    "notes": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "What was agreed with the user and the file does not show: who the character is, what may be swapped.",
+                    },
+                },
+                required=["blend_in", "output_dir", "name"],
+            ),
+            self._handle_asset_handoff,
         )
 
         if self.policy.allow_exec_python:
@@ -1446,6 +1515,109 @@ class MeshMindMCPServer:
             )
             export_data["provenance_path"] = str(sidecar)
         return export_data
+
+    def _handle_asset_handoff(self, args: dict[str, Any]) -> dict[str, Any]:
+        name, out = str(args["name"]), Path(args["output_dir"])
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", name):
+            raise ValueError("name takes letters, digits, _ and - only: it is the name of the files.")
+        engines = list(dict.fromkeys(args.get("engines") or ["unity", "unreal"]))
+        wrong = sorted(set(engines) - set(HANDOFF_ENGINES))
+        if wrong:
+            raise ValueError(f"Unknown engine: {', '.join(wrong)}. Use {', '.join(HANDOFF_ENGINES)}.")
+        language = str(args.get("language", "en"))
+        if language not in {"en", "pt"}:
+            raise ValueError("language is en or pt.")
+        pt = language == "pt"
+        scene = {"blend_in": args["blend_in"], "object_names": args.get("object_names")}
+        facts = self._run_worker("handoff_facts", {**scene, "textures_dir": str(out / "textures"), "mask_maps": "unity" in engines})
+        levels = sorted({int(level[3:]) for part in facts["parts"] for level in part["triangles"]})
+
+        lods = None
+        if args.get("lods_report"):
+            lods = json.loads(Path(args["lods_report"]).read_text(encoding="utf-8"))
+            if lods.get("levels") != levels or lods.get("triangles_lod0") != sum(p["triangles"].get("LOD0", 0) for p in facts["parts"]):
+                raise ValueError("lods_report is from another version of the model: run lod_compare again, or leave it out.")
+        elif len(levels) > 1:
+            lods = self._run_worker("lod_compare", {**scene, **{k: args[k] for k in CAMERA if k in args}, "output_dir": str(out / "lods")})
+
+        # A prop made of parts gives one file per part, so that each gets its own LODs. A character is one file.
+        groups = {name: args.get("object_names")}
+        if facts["skeleton"] is None and len(facts["parts"]) > 1:
+            groups = {p["name"]: [p["objects"][0]] for p in facts["parts"]}
+        shared = {k: args[k] for k in ("license_id", "source_licenses", "category", "profile") if k in args}
+        files: list[dict[str, str]] = []
+        warnings: list[str] = []
+
+        def export(path: str, engine: str, what: str, **more: Any) -> dict[str, Any]:
+            made = self._handle_asset_export({**shared, "blend_in": args["blend_in"], "output_path": str(out / path), **more})
+            files.append({"path": path, "engine": engine, "for": what, "sha256": sha256_file(out / path)})
+            # What it says about the maps and the levels left out is in the document.
+            warnings.extend(w for w in made["warnings"] if not w.startswith(("Exported LOD0 only", "FBX carries")))
+            return made
+
+        def what_for(texture: str) -> str:
+            if texture.endswith("_MaskMap.png"):
+                return "só para a Unity" if pt else "for Unity only"
+            return "textura" if pt else "texture"
+
+        every = "todos os níveis" if pt else "every level"
+        glb = export(f"gltf/{name}.glb", "gltf", "ver e conferir; só o LOD0" if pt else "to view and check; LOD0 only", object_names=args.get("object_names"))
+        for base, objects in groups.items():
+            if "unity" in engines:
+                export(f"unity/{base}.fbx", "unity", f"Unity, {every}", format="fbx", object_names=objects)
+            if "unreal" in engines:
+                own = next((p for p in facts["parts"] if p["name"] == base), None) if facts["skeleton"] is None else None
+                for level in [int(k[3:]) for k in own["triangles"]] if own else levels:
+                    clips = level == 0 and bool(facts["clips"] or facts["part_clips"])
+                    export(
+                        f"unreal/{base}_LOD{level}.fbx" if len(levels) > 1 else f"unreal/{base}.fbx", "unreal",
+                        f"Unreal, LOD{level}" + ((", com as animações" if pt else ", with the animations") if clips else ""),
+                        format="fbx", lods=f"lod{level}", clips=clips, textures=level == 0, object_names=objects,
+                    )
+        files += [{"path": f"textures/{x}", "engine": "all", "for": what_for(x), "sha256": sha256_file(out / "textures" / x)}
+                  for x in sorted(p.name for p in (out / "textures").iterdir())]
+        if lods and lods.get("contact_sheet") and Path(lods["contact_sheet"]).is_relative_to(out):
+            files.append({"path": str(Path(lods["contact_sheet"]).relative_to(out)), "engine": "all",
+                          "for": "os níveis lado a lado, no tamanho da troca" if pt else "the levels side by side, at the size of the switch",
+                          "sha256": sha256_file(Path(lods["contact_sheet"]))})
+
+        glb_path = out / f"gltf/{name}.glb"
+        gate = self._handle_asset_validate({**scene, "glb_path": str(glb_path), **{k: args[k] for k in ("category", "profile", "tris_max", "part_limits") if k in args}})
+        rig = inspect_rig(glb_path, humanoid=True, looping_clips=args.get("looping_clips"))
+        if facts["skeleton"]:
+            facts["skeleton"]["humanoid_missing"] = rig["humanoid_bones_missing"]
+            torn = {i["object_name"] for i in rig["issues"] if i["code"] == "ANIM_LOOP_GAP"}
+            loops = {c["name"]: c["checked_as_loop"] for c in rig["clips"]}
+            written = {c["name"]: c["seconds"] for c in rig["clips"]}
+            facts["clips"] = [
+                {**c, "seconds": round(written[c["name"]], 2), "loop": None if c["name"] in torn else loops[c["name"]]}
+                for c in facts["clips"] if c["name"] in written
+            ]
+        issues = [{k: i[k] for k in ("code", "severity", "message")} for i in [*(x for x in gate["issues"] if not x["code"].startswith(("RIG_", "ANIM_"))), *rig["issues"]]
+                  if i["code"] != "RIG_HUMANOID"]
+        record = json.loads(Path(glb["provenance_path"]).read_text(encoding="utf-8"))
+        data = {
+            "handoff_version": 1, "name": name, "category": str(args.get("category", "prop_medium")), "engines": engines, "files": files, **facts,
+            "lods": lods and {k: v for k, v in lods.items() if k not in {"report", "contact_sheet", "reading"}},
+            "quality": {
+                "passed": bool(gate["passed"] and rig["passed"]),
+                "issues": [i for n, i in enumerate(issues) if i not in issues[:n]],
+                "not_checked": [*gate["metrics"].get("checks_not_run", []), *(x for x in rig["not_checked"] if x not in gate["metrics"].get("checks_not_run", []))],
+                "opened_in_engine": False,
+            },
+            "license": {k: record.get(k) for k in ("license", "commercial_safe", "sources", "notes")},
+            "notes": [str(x) for x in args.get("notes") or []], "normal_maps": "OpenGL (+Y)", "orm_channels": "R occlusion, G roughness, B metallic",
+            "made_with": f"MeshMind {__version__}, Blender {facts['blender_version']}",
+        }
+        document = out / f"{name}.handoff.md"
+        document.write_text(write_handoff(data, language), encoding="utf-8")
+        document.with_suffix(".json").write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        return {
+            "document": str(document), "data": str(document.with_suffix(".json")), "files": [f["path"] for f in files],
+            "passed": data["quality"]["passed"], "issues": data["quality"]["issues"], "commercial_safe": record.get("commercial_safe"),
+            "lods": lods and lods["switches"], "contact_sheet": lods and lods.get("contact_sheet"),
+            "warnings": list(dict.fromkeys([*warnings, *((lods or {}).get("warnings", []))])),
+        }
 
     def list_tools(self) -> list[dict[str, Any]]:
         return [spec for spec, _ in self._tools.values()]

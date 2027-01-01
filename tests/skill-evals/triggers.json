@@ -13,6 +13,8 @@
   {"query": "gera os LODs do SM_Carro.blend e exporta em fbx", "skill": "meshmind-finish", "holdout": true},
   {"query": "o quality gate reprovou meu asset com GEO_NGONS e UV_COLLAPSED, resolve", "skill": "meshmind-finish", "holdout": false},
   {"query": "bake the normal map from the high poly to the low poly in sword.blend", "skill": "meshmind-finish", "holdout": false},
+  {"query": "a que distância eu troco o LOD do SM_Carro sem o jogador perceber?", "skill": "meshmind-finish", "holdout": false},
+  {"query": "monta a pasta de entrega do meu modelo pronto com um documento pra outra pessoa importar na Unreal", "skill": "meshmind-finish", "holdout": true},
   {"query": "a mesa ficou toda brilhante quando importei na URP", "skill": "meshmind-unity", "holdout": false},
   {"query": "o modelo chegou deitado na Unity, girado 90 graus", "skill": "meshmind-unity", "holdout": false},
   {"query": "como transformo a textura ORM em Mask Map pra HDRP?", "skill": "meshmind-unity", "holdout": false},

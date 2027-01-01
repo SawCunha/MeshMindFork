@@ -58,10 +58,10 @@ These tools were tested on simple test characters and on two sample models, not 
    6. Fur, with `avoid` naming the clothes that always cover it.
    7. Clips, and `clip_preview` of each.
    8. `body_hide_covered` for the outfit, in a copy of the file, since it cuts the body.
-   9. UV and bake of the clothes, LODs of each mesh, export.
+   9. UV and bake of the clothes, LODs of each mesh, `meshmind:lod_compare` with the camera of the sheet, export.
 5. **Check the file.** `meshmind:rig_inspect` on the exported GLB, with `humanoid: true` when human clips will be used and `looping_clips` with the names from the sheet. Then `meshmind:asset_validate` with `glb_path`, and with `tris_max` and `part_limits` copied from the sheet.
 6. **Fix the cause.** Never raise a limit to make the gate pass. If the part does need more, that is a question for the user, and the answer goes in the sheet first.
-7. **Deliver** with what was not checked. Say which poses and clips were looked at. The file alone does not show how the body bends.
+7. **Deliver** with `meshmind:asset_handoff`: the files of each engine and a document that whoever imports can follow without this skill. Say what was not checked. Say which poses and clips were looked at. The file alone does not show how the body bends.
 
 FBX is not read by the check. For an FBX delivery, export a GLB of the same scene to a work folder and check that one.
 

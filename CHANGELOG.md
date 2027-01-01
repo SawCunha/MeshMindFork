@@ -47,6 +47,16 @@ Personagens, criaturas e partes que se movem: skill, ferramentas e conferência.
 - `rig_create` sabe de qual parte é cada ponto de um corpo refeito: a mão ao lado da coxa não puxa a pele dela.
 - A skill traz o caminho medido em um lobo gerado por IA, da imagem ao personagem que se move.
 
+**LOD pela câmera do jogo**
+
+- A ficha pergunta a distância mais perto, a comum e a mais longe, o campo de visão e a tela.
+- `lod_compare` compara os níveis no tamanho em que aparecem na tela e diz onde cada um entra sem ser notado, com os valores da Unity e da Unreal. Avisa quando um nível aparece demais, economiza pouco ou nunca seria usado.
+
+**Entrega com documento**
+
+- `asset_handoff` escreve uma pasta para outra skill, programa ou pessoa importar: FBX para a Unity (todos os níveis em um arquivo) e para a Unreal (um arquivo por nível), GLB, texturas, Mask Map e um documento que se explica sozinho, em `.md` e `.json`, em português ou inglês.
+- `asset_export` aceita um nível só (`lods: "lod1"`) e pode deixar as animações de fora (`clips: false`).
+
 **Limite de polígonos combinado, não imposto**
 
 - Em `character` e `boss`, o número do perfil virou sugestão: passar dele gera aviso, não erro.

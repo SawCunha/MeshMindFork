@@ -53,6 +53,9 @@ Shift it to the case: no clothes, give theirs to body and fur; a helmet, take fr
 
 - Reducing **after** the weights are done works: half the triangles moved the surface 0.01% of the height, a quarter 0.04%. [measured]
 - An automatic reducer keeps the shape but not the loops: only 8% to 10% of the vertices stayed regular. Fine for LOD1 on, bad for the LOD0 of a face or elbow. [measured]
+- **Where each level comes in is measured, not guessed:** `meshmind:lod_compare` with the camera of the sheet. In a wolf with fur, 24,800 triangles could become 12,400 at 157 px on the screen (10.6 m, 60°), and 6,200 at 91 px (18.2 m). [measured]
+- What counts is the size on the screen, not the distance: a zoom or a narrower field of view brings the near level back. [source]
+- Fur is what gives a far level away: with fewer tufts, each one is larger and the outline gets spiky. [measured]
 - Reduce hidden and flat areas first; keep the loops of joints and mouth longest. [practice]
 
 ## How the check uses it

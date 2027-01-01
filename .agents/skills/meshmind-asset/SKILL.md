@@ -76,4 +76,6 @@ When the user said to go straight to the end, or nobody is there to answer, do n
 
 The last review was of the exported file? If not, ask `asset-reviewer` once more, with the final pictures and the sheet.
 
+The delivery goes to another skill, tool or person? `meshmind:asset_handoff` writes the folder with a document that explains itself.
+
 Tidy the folder and add the final GLB to the page in `preview/`, with `meshmind:model_viewer`. Then give the user: the contact sheet, the page, the files, the updated model sheet, and a short table with dimensions, triangles per LOD, materials, texture size and the gate result. Name what was **not** checked (`metrics.checks_not_run`) and that nobody has opened it in the engine yet. A `.glb` opens in Blender with File > Import, not with File > Open.

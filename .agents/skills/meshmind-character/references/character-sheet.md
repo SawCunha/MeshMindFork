@@ -13,7 +13,7 @@ Nothing here has a silent default. Skip what the request or the project already 
 | **Legs** | Stands on the whole foot, on the toes, or on four legs | Whole foot, when human clips will be used |
 | **Style** | Realistic, half realistic or stylized. It changes fur, face and texture | The style of the other assets of the project |
 | **Engine and platform** | Which engine and version, which render pipeline, PC, console or phone, weakest machine | What the project shows |
-| **Camera and crowd** | How close the camera gets, and how many characters appear together | The kind of game |
+| **Camera and crowd** | Nearest, usual and farthest distance of the camera in meters, its vertical field of view, the height of the screen, and how many characters appear together. They decide the detail and where each LOD comes in | By the kind of game. Third person: 2, 5 and 30 m, 60°, 1080. Mark it as assumed |
 | **Covering** | Fur, feathers, scales, skin or a mix, and how it looks: long, short, wet, dirty | Painted, with tufts only on the outline |
 | **Clothes** | Which pieces, which can be swapped, which layers go together | Each piece separate, as in the example |
 | **Fabrics** | Material of each piece, color, wear, and origin of the texture | Two options in words per piece |
@@ -38,7 +38,7 @@ An example of a filled sheet, **not a standard**. Every value came from the answ
 | **Pernas** | Apoia o pé inteiro, para usar animações humanas |
 | **Estilo** | Semirrealista |
 | **Engine** | Unity 6, URP, PC. Máquina mais fraca: RTX 5060 |
-| **Câmera** | Terceira pessoa, até 1 m do rosto nas conversas. Até 6 personagens na tela |
+| **Câmera** | Terceira pessoa: 1 m do rosto nas conversas, 5 m no normal, 30 m no máximo. 60° na vertical, tela de 1080 (assumido). Até 6 personagens na tela |
 | **Pelo** | Pintado, com tufos nas bochechas, no peito e na cauda |
 | **Rosto** | Pisca, sorri e fala com 4 bocas |
 
