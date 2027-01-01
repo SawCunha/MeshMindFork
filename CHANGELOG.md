@@ -47,6 +47,18 @@ Personagens, criaturas e partes que se movem: skill, ferramentas e conferência.
 - `rig_create` sabe de qual parte é cada ponto de um corpo refeito: a mão ao lado da coxa não puxa a pele dela.
 - A skill traz o caminho medido em um lobo gerado por IA, da imagem ao personagem que se move.
 
+**Rosto que fala e pisca**
+
+- `face_landmarks` e `face_create` abrem uma boca fechada na linha dos lábios, com interior, gengiva, dentes em cima e embaixo e língua, e criam pálpebras escondidas sob a pele. Serve para focinho e para rosto humano.
+- **Nada é cortado antes de o usuário ver a linha em uma imagem e concordar.** A linha pode seguir lábios curvos.
+- Ossos da mandíbula, língua, olhos e pálpebras, e as mesmas expressões como formas: 4 bocas ou as 15 de fala, piscar, sorriso, triste, medo, rosnado e sobrancelhas.
+- Os dentes seguem a ordem real: fechada, a presa de baixo fica na frente da de cima. A referência `face.md` traz as fontes, e diz o que não foi encontrado.
+- As expressões chegam no GLB, no FBX e em todos os LODs. O FBX não grava mais, dentro de cada animação, as que não se movem: uma caminhada seguraria a boca fechada no jogo.
+
+**Esqueleto fora do corpo agora para**
+
+- `rig_create` e `mesh_rebuild` param, sem fazer nada, quando um ponto está fora do corpo, e dizem qual e por quantos centímetros. Antes, só avisavam. `rig_landmarks` marca esses pontos em rosa.
+
 **LOD pela câmera do jogo**
 
 - A ficha pergunta a distância mais perto, a comum e a mais longe, o campo de visão e a tela.

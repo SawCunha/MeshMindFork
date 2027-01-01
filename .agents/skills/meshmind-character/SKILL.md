@@ -1,6 +1,6 @@
 ---
 name: meshmind-character
-description: Plans and guides the making of an animated 3D character or creature for any engine and art style, covering body regions, polygon budget as a conversation, fur, feathers or scales, clothes that can be swapped, fabric, skeleton, weights, clips, and moving parts of objects such as doors, wheels and chains, and checks the exported GLB with real numbers. Use when the user wants an anthropomorphic animal, a person, a monster or a mascot for a game, asks how many triangles a character should have, how to make fur, clothing or fabric, which bones a tail, ear, door or vehicle needs, how to split a body into parts, or which animations to use. Not for a static prop from request to delivery (meshmind-asset), finding why an existing rig deforms badly (meshmind-rig-check), UV, bake, LODs and export of a finished mesh (meshmind-finish), or import settings inside Unity (meshmind-unity).
+description: Plans and guides the making of an animated 3D character or creature for any engine and art style, covering body regions, polygon budget as a conversation, fur, feathers or scales, clothes that can be swapped, fabric, skeleton, weights, a face that talks and blinks, clips, and moving parts of objects such as doors, wheels and chains, and checks the exported GLB with real numbers. Use when the user wants an anthropomorphic animal, a person, a monster or a mascot for a game, asks how many triangles a character should have, how to make fur, clothing or fabric, which bones a tail, ear, door or vehicle needs, how to split a body into parts, or which animations to use. Not for a static prop from request to delivery (meshmind-asset), finding why an existing rig deforms badly (meshmind-rig-check), UV, bake, LODs and export of a finished mesh (meshmind-finish), or import settings inside Unity (meshmind-unity).
 ---
 
 # Characters, creatures and parts that move
@@ -17,6 +17,7 @@ It serves any animal or creature, any style and any engine. Those are answers of
 | A torn or fused body, such as the draft of an AI model | `meshmind:mesh_rebuild`, with the points of `meshmind:rig_landmarks` |
 | Skeleton and weights | `meshmind:rig_landmarks`, then `meshmind:rig_create`. For a creature they do not fit, `meshmind:neural_rig_mesh` |
 | Look at it bending | `meshmind:rig_pose_test` |
+| Mouth that opens, teeth, tongue, blinking, speech and moods | `meshmind:face_landmarks`, then `meshmind:face_create` |
 | Clothes | `meshmind:garment_from_body`, `meshmind:rig_transfer_weights`, `meshmind:body_hide_covered` |
 | Fabrics | `meshmind:texture_create`: 13 made for clothes, in three styles |
 | Fur | `meshmind:fur_tufts` for the outline; the texture for the rest |
@@ -25,7 +26,7 @@ It serves any animal or creature, any style and any engine. Those are answers of
 | UV, bake, LODs, export | The tools of `meshmind-finish` |
 | Check of the file | `meshmind:rig_inspect`, also inside `meshmind:asset_validate` |
 
-**No tool yet:** painting markings, faces with expressions (blend shapes), collars, pockets and folds of clothes, fur cards with transparency, long hair, cloth simulation. Those are for a person in Blender. Say it before starting, not at the delivery.
+**No tool yet:** painting markings, nose wrinkles and face tracking, collars, pockets and folds of clothes, fur cards with transparency, long hair, cloth simulation. Those are for a person in Blender. Say it before starting, not at the delivery.
 
 These tools were tested on simple test characters and on two sample models, not on a finished game character, and not in an engine. Expect a round or two of corrections at the shoulders, the hips and the base of the tail.
 
@@ -39,6 +40,7 @@ These tools were tested on simple test characters and on two sample models, not 
 | :-- | :-- |
 | Body, regions, loops, kinds of legs | `references/body.md` |
 | Skeleton, weights and poses to test | `references/skeleton.md` |
+| Face: mouth, teeth, tongue, eyelids, moods | `references/face.md` |
 | Clothes and what they hide | `references/clothes.md` |
 | Fabric textures | `references/fabric.md`, and `references/fabric-styles.md` to create them: realistic, cartoon or wild |
 | Fur, and notes on feathers and scales | `references/fur.md` |
@@ -53,7 +55,8 @@ These tools were tested on simple test characters and on two sample models, not 
    1. From pictures? Read `picture-to-mesh.md` of `meshmind-shape` first: several sides make one model, and the draft needs `mesh_rebuild` before anything else. Body with its final shape, transforms applied, front to -Y, feet at the origin, **already reduced to its share of the budget**: `meshmind:mesh_retopo` (decimate), or by hand when the face and elbows matter. Clothes and weights are as dense as it. One mesh, plus eyes, teeth and the like apart.
    2. UV, textures and bake of the body. Fur takes its color from them.
    3. `rig_landmarks`: open the picture, correct the points, repeat. Then `rig_create`.
-   4. `rig_pose_test`. Bad joint? Move the landmark a little, or correct the weights in Blender. Do not go on with a bad shoulder: clothes copy it.
+   4. `rig_pose_test`. Bad joint? Move the landmark a little, or correct the weights in Blender. Do not go on with a bad shoulder: clothes copy it. `rig_create` stops when a point is outside the body: show the picture, and correct it with the user.
+      **Does it talk or blink?** The face comes here, before the clothes and the fur: `references/face.md`. The cut needs a yes from the user.
    5. Clothes, one at a time, from the inner layer to the outer, and `rig_pose_test` with `body`.
    6. Fur, with `avoid` naming the clothes that always cover it.
    7. Clips, and `clip_preview` of each.

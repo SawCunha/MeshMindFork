@@ -28,6 +28,14 @@ LANDMARKS = {
     "wrist_l, hand_l, thigh_l, knee_l, ankle_l, ball_l, toe_l. The right side mirrors the left; pass _r when it differs. "
     "On the toes, ankle_l is the raised heel. The character looks to -Y and its left is +X.",
 }
+FACE_POINTS = {
+    "type": "object",
+    "additionalProperties": POINT,
+    "description": "World points in meters: mouth_front, mouth_corner_l, mouth_corner_r; eye_l_inner, eye_l_outer, eye_l_top, eye_l_bottom and "
+    "the same for eye_r. Optional: mouth_line_1, mouth_line_2... where the lips curve between those, jaw_hinge, chin. One side alone is mirrored. "
+    "Its left is +X.",
+}
+ALLOW_OUTSIDE = {**NAMES, "description": "Landmarks or chains that may be outside the body, because there is no mesh there. Only what the user agreed to."}
 CHAINS = {
     "type": "array",
     "items": {
@@ -58,7 +66,7 @@ TOOLS: tuple[tuple[str, str, dict[str, Any], list[str], bool], ...] = (
         "touch (a hand and the thigh, the tail and a leg) by the skeleton, takes off fused tufts of fur, and reduces. No AI. "
         "Call rig_landmarks first and pass the same points, with the tail in chains. The old mesh stays as <name>_High, to "
         "bake color and relief from. The new one has no UV and no skeleton.",
-        {**SCENE, "object_name": TEXT, "template": TEMPLATE, "landmarks": LANDMARKS, "chains": CHAINS,
+        {**SCENE, "object_name": TEXT, "template": TEMPLATE, "landmarks": LANDMARKS, "chains": CHAINS, "allow_outside": ALLOW_OUTSIDE,
          "target_tris": {"type": "integer", "default": 15000},
          "tufts_off_m": {"type": "number", "default": 0, "description": "Takes off what is thinner than twice this: 0.022 for the fur of a 1.8 m character. 0 keeps everything. Hands, feet and face always stay."},
          "keep_bones": {"type": "array", "items": TEXT, "description": "Thin parts that stay when tufts go: [\"Ear_L\", \"Ear_R\"]."},
@@ -71,11 +79,41 @@ TOOLS: tuple[tuple[str, str, dict[str, Any], list[str], bool], ...] = (
     (
         "rig_create",
         "Create the skeleton and the weights of a character or creature, at most 4 bones per vertex. No AI. Call "
-        "rig_landmarks first, and rig_pose_test after. Before LODs.",
-        {**SCENE, "object_names": NAMES, "name": TEXT, "template": TEMPLATE, "landmarks": LANDMARKS, "chains": CHAINS,
+        "rig_landmarks first, and rig_pose_test after. Before LODs. It stops, and makes nothing, when a point is outside the body.",
+        {**SCENE, "object_names": NAMES, "name": TEXT, "template": TEMPLATE, "landmarks": LANDMARKS, "chains": CHAINS, "allow_outside": ALLOW_OUTSIDE,
          "rigid": {"type": "object", "additionalProperties": TEXT, "description": 'Meshes that follow one bone without bending: {"SK_Eyes": "Head"}.'},
          "replace": {"type": "boolean", "default": False, "description": "Throw away the skeleton the mesh already has."}},
         ["blend_in"], True,
+    ),
+    (
+        "face_landmarks",
+        "Close-ups of the face, to mark the mouth and the eyes before face_create. Read the pixel of each point in the pictures and "
+        "pass it in picks: the tool finds the place on the skin. It draws the points and, in orange, the line where the mouth will be cut.",
+        {"blend_in": TEXT, "object_name": TEXT, "output_dir": TEXT, "points": FACE_POINTS,
+         "picks": {"type": "array", "items": {"type": "object", "properties": {"name": TEXT, "angle": NUMBER, "at": {"type": "array", "items": NUMBER, "minItems": 2, "maxItems": 2}}, "required": ["name", "angle", "at"]},
+                   "description": "Pixels in the picture of that angle (270 front, 0 its left side, 180 its right side, 315 between), from the top left corner: {\"name\": \"mouth_front\", \"angle\": 270, \"at\": [418, 690]}. Needs the center and size_m of the call that made the picture."},
+         "center": POINT, "size_m": NUMBER, "resolution": {"type": "integer", "default": 800},
+         "angles_deg": {"type": "array", "items": {"type": "integer"}, "default": [270, 0, 180, 315]},
+         "eye_objects": {**NAMES, "description": "Eyes that are meshes of their own."}},
+        ["blend_in", "object_name", "output_dir"], False,
+    ),
+    (
+        "face_create",
+        "Give a closed face a mouth that opens, with an inside, gums, teeth and tongue, and eyelids that blink, with bones and blend shapes for "
+        "speech and mood. For a muzzle or a flat face. No AI. The first call only shows the line of the cut: nothing is made until the "
+        "user agrees and approved is true. After rig_create and the bake, before fur and LODs.",
+        {**SCENE, "object_name": TEXT, "output_dir": TEXT, "points": FACE_POINTS,
+         "approved": {"type": "boolean", "default": False, "description": "true only after the user saw the picture of the line and agreed."},
+         "mouth": {"type": "boolean", "default": True}, "eyelids": {"type": "boolean", "default": True},
+         "teeth": {"type": "string", "enum": ["canine", "flat", "none"], "default": "canine", "description": "canine: fangs, for wolves, foxes, cats. flat: people and plant eaters."},
+         "speech": {"type": "string", "enum": ["basic", "15", "none"], "default": "basic", "description": "basic: 4 mouths. 15: the full set of visemes."},
+         "speech_prefix": {"type": "string", "default": "viseme_", "description": "Names of the 15. \"vrc.v_\" for VRChat."},
+         "moods": {"type": "boolean", "default": True},
+         "open_deg": {"type": "number", "description": "How far the jaw opens in the widest mouth. Default: by the size of the mouth."},
+         "head_bone": TEXT, "armature": TEXT, "eye_objects": {**NAMES, "description": "Eyes that are meshes of their own: they get the eye bones."},
+         "segments": {"type": "integer", "default": 14},
+         "angles_deg": {"type": "array", "items": {"type": "integer"}, "default": [315]}, "mode": {"type": "string", "enum": ["lit", "clay", "normals"], "default": "lit"}},
+        ["blend_in", "object_name", "points", "output_dir"], True,
     ),
     (
         "rig_rename_bones",

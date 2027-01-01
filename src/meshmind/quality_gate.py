@@ -155,7 +155,8 @@ def _validate_textures(obj: dict[str, Any], allowed: tuple[int, ...]) -> list[Va
                 ),
             )
         )
-    sizes = {max(i["size"]) for images in images_by_material.values() for i in images}
+    # The inside of a mouth made by face_create reads four flat colors from a tiny picture.
+    sizes = {max(i["size"]) for images in images_by_material.values() for i in images if "_Mouth_BC" not in i["name"]}
     wrong = sorted(s for s in sizes if s not in allowed)
     if wrong:
         issues.append(

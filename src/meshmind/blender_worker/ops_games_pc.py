@@ -9,6 +9,7 @@ Notes for Blender 5.2 LTS compatibility:
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import math
@@ -940,6 +941,62 @@ def _keep_border(obj: Any, mod: Any) -> str:
     return group.name
 
 
+def _pack_shapes(obj: Any) -> dict[str, tuple[float, list[int]]]:
+    """Blend shapes as vertex groups, which the reduction mixes when it merges vertices. Blender does not reduce a mesh with shapes."""
+    shapes = obj.data.shape_keys
+    if shapes is None:
+        return {}
+    blocks = list(shapes.key_blocks)
+    count = len(obj.data.vertices)
+
+    def read(block: Any) -> Any:
+        out = np.empty(count * 3, dtype=np.float32)
+        block.data.foreach_get("co", out)
+        return out.reshape(-1, 3)
+
+    rest = read(blocks[0])
+    moves = {b.name: read(b) - rest for b in blocks[1:]}
+    obj.shape_key_clear()
+    packed = {}
+    for i, (name, move) in enumerate(moves.items()):
+        reach = max(float(np.abs(move).max()), 1e-9)
+        packed[name] = (reach, [obj.vertex_groups.new(name=f"MeshMind_Shape_{i}_{axis}").index for axis in "xyz"])
+    bm = bmesh.new()
+    try:
+        bm.from_mesh(obj.data)
+        layer = bm.verts.layers.deform.verify()
+        for v in bm.verts:
+            for name, (reach, groups) in packed.items():
+                for axis, group in enumerate(groups):
+                    v[layer][group] = float(moves[name][v.index, axis] / reach * 0.5 + 0.5)
+        bm.to_mesh(obj.data)
+    finally:
+        bm.free()
+    return packed
+
+
+def _unpack_shapes(obj: Any, packed: dict[str, tuple[float, list[int]]]) -> None:
+    if not packed:
+        return
+    count = len(obj.data.vertices)
+    column = {group: (name, axis) for name, (_, groups) in packed.items() for axis, group in enumerate(groups)}
+    moves = {name: np.full((count, 3), 0.5, dtype=np.float32) for name in packed}
+    for v in obj.data.vertices:
+        for g in v.groups:
+            if g.group in column:
+                name, axis = column[g.group]
+                moves[name][v.index, axis] = g.weight
+    for group in sorted(column, reverse=True):
+        obj.vertex_groups.remove(obj.vertex_groups[group])
+    rest = np.empty(count * 3, dtype=np.float32)
+    obj.data.vertices.foreach_get("co", rest)
+    obj.shape_key_add(name="Basis", from_mix=False)
+    for name, (reach, _) in packed.items():
+        block = obj.shape_key_add(name=name, from_mix=False)
+        block.data.foreach_set("co", rest + (moves[name].ravel() - 0.5) * 2 * reach)
+        block.value = 0.0
+
+
 def op_mesh_generate_lods(params: dict[str, Any]) -> dict[str, Any]:
     """Create `<name>_LOD0..n`. Run it after UV and bake: the copies keep both."""
     _load_or_reset_blend(params.get("blend_in"))
@@ -972,6 +1029,7 @@ def op_mesh_generate_lods(params: dict[str, Any]) -> dict[str, Any]:
             for collection in obj.users_collection:
                 collection.objects.link(level)
             _copy_part_clips(obj.name, level.name)
+            packed = _pack_shapes(level)
             mod = level.modifiers.new(name=f"LOD{idx}_Decimate", type="DECIMATE")
             mod.ratio = max(0.05, min(1.0, ratio))
             keep = _keep_border(level, mod) if obj.get(OPEN_PROP) == "border" else None
@@ -983,6 +1041,7 @@ def op_mesh_generate_lods(params: dict[str, Any]) -> dict[str, Any]:
                 # Vertices that were merged add up their bones, and engines keep 4.
                 bpy.ops.object.vertex_group_limit_total(group_select_mode="BONE_DEFORM", limit=4)
                 bpy.ops.object.vertex_group_normalize_all(group_select_mode="BONE_DEFORM", lock_active=False)
+            _unpack_shapes(level, packed)
         tris = sum(max(0, len(p.vertices) - 2) for p in level.data.polygons)
         created.append({"name": level.name, "lod": idx, "ratio": ratio, "triangles": tris})
         asked = created[0]["triangles"] * ratio
@@ -1913,6 +1972,35 @@ def _play_part_clips(objects: list[Any]) -> None:
             strip.action_slot, strip.extrapolation = slot, "NOTHING"
 
 
+@contextlib.contextmanager
+def _faces_free_in_clips() -> Any:
+    """The FBX exporter writes every blend shape in every clip, even at zero: in the game, a walk would then hold the mouth shut.
+
+    Leaves out the shapes that do not move in the clip."""
+    from io_scene_fbx import export_fbx_bin as exporter  # type: ignore[import-not-found]
+
+    original = exporter.AnimationCurveNodeWrapper
+
+    class OnlyWhatMoves(original):  # type: ignore[misc, valid-type]
+        def __init__(self, elem_key: Any, kind: str, *args: Any, **more: Any) -> None:
+            super().__init__(elem_key, kind, *args, **more)
+            self.still = False
+            self.shape = kind == "SHAPE_KEY"
+
+        def set_keyframes(self, times: Any, values: Any) -> None:
+            self.still = self.shape and not np.any(values)
+            super().set_keyframes(times, values)
+
+        def __bool__(self) -> bool:
+            return not self.still and super().__bool__()
+
+    exporter.AnimationCurveNodeWrapper = OnlyWhatMoves
+    try:
+        yield
+    finally:
+        exporter.AnimationCurveNodeWrapper = original
+
+
 def op_asset_export(params: dict[str, Any]) -> dict[str, Any]:
     _load_or_reset_blend(params.get("blend_in"))
     out_path = Path(params["output_path"])
@@ -1985,21 +2073,22 @@ def op_asset_export(params: dict[str, Any]) -> dict[str, Any]:
             export_animations=bool(params.get("clips", True)),
         )
     else:
-        bpy.ops.export_scene.fbx(
-            filepath=str(out_path),
-            use_selection=True,
-            object_types={"EMPTY", "ARMATURE", "MESH", "OTHER"},
-            use_mesh_modifiers=apply_modifiers,
-            apply_scale_options="FBX_SCALE_ALL",
-            axis_forward="-Z",
-            axis_up="Y",
-            add_leaf_bones=False,
-            bake_anim=bool(params.get("clips", True)),
-            # Without a skeleton, a clip belongs to its parts, and not to each object of the file.
-            bake_anim_use_all_actions=any(bpy.data.objects[n].type == "ARMATURE" for n in wanted),
-            path_mode="COPY" if params.get("textures", True) else "STRIP",
-            embed_textures=bool(params.get("textures", True)),
-        )
+        with _faces_free_in_clips():
+            bpy.ops.export_scene.fbx(
+                filepath=str(out_path),
+                use_selection=True,
+                object_types={"EMPTY", "ARMATURE", "MESH", "OTHER"},
+                use_mesh_modifiers=apply_modifiers,
+                apply_scale_options="FBX_SCALE_ALL",
+                axis_forward="-Z",
+                axis_up="Y",
+                add_leaf_bones=False,
+                bake_anim=bool(params.get("clips", True)),
+                # Without a skeleton, a clip belongs to its parts, and not to each object of the file.
+                bake_anim_use_all_actions=any(bpy.data.objects[n].type == "ARMATURE" for n in wanted),
+                path_mode="COPY" if params.get("textures", True) else "STRIP",
+                embed_textures=bool(params.get("textures", True)),
+            )
         if any(_material_images(m) for o in meshes for m in o.data.materials):
             warnings.append(
                 "FBX carries base color and normal only: deliver the _ORM texture file with it."

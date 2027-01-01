@@ -46,6 +46,7 @@ JOINT_PROP = "meshmind_joint"
 GARMENT_PROP = "meshmind_garment"
 PART_LAYER = "meshmind_part"  # bone that each vertex of a rebuilt body belongs to
 PART_PROP = "meshmind_parts"
+KIND_LAYER = "meshmind_kind"  # of a face: 0 is skin, the rest is inside the mouth or an eyelid
 
 # ---------------------------------------------------------------- landmarks
 
@@ -227,6 +228,52 @@ def _chain_bones(chains: list[dict[str, Any]], center: float) -> list[tuple[str,
     return bones
 
 
+def _points_outside(points: dict[str, Any], meshes: list[Any], tall: float, chains: list[dict[str, Any]]) -> dict[str, float]:
+    """Points of the skeleton that are in the air, and how far from the skin, in meters."""
+    corners, trees = [], []
+    for obj in meshes:
+        world = _world_vertices(obj)
+        obj.data.calc_loop_triangles()
+        index = np.empty(len(obj.data.loop_triangles) * 3, dtype=np.int64)
+        obj.data.loop_triangles.foreach_get("vertices", index)
+        corners.append(world[index.reshape(-1, 3)])
+        trees.append(BVHTree.FromPolygons([Vector(p) for p in world], index.reshape(-1, 3).tolist(), epsilon=0.0))
+    triangles = np.concatenate(corners)
+    tips = {"head_top", "hand_l", "hand_r", "toe_l", "toe_r"} | {f"{c['name']}, point {len(c['points'])}" for c in chains}
+    spin = math.pi * (3 - math.sqrt(5))
+    ways = [Vector((math.cos(i * spin) * math.sqrt(1 - z * z), math.sin(i * spin) * math.sqrt(1 - z * z), z)) for i in range(64) for z in [1 - (i + 0.5) / 32]]
+    out = {}
+    for name, point in points.items():
+        gap = min(tree.find_nearest(Vector(point))[3] for tree in trees)
+        # On the skin is fine, and a tip may pass it a little: it only gives the direction of the last bone.
+        if gap < tall * (0.025 if name in tips else 0.012):
+            continue
+        a, b, c = (triangles[:, i] - np.array(point, dtype=float) for i in range(3))
+        la, lb, lc = (np.linalg.norm(x, axis=1) for x in (a, b, c))
+        over = np.einsum("ij,ij->i", a, np.cross(b, c))
+        under = la * lb * lc + np.einsum("ij,ij->i", a, b) * lc + np.einsum("ij,ij->i", b, c) * la + np.einsum("ij,ij->i", c, a) * lb
+        turns = abs(float(2 * np.arctan2(over, under).sum() / (4 * math.pi)))
+        # Two tests, because a draft may have holes, or a second wall inside that confuses the first one.
+        free = sum(all(tree.ray_cast(Vector(point), way)[0] is None for tree in trees) for way in ways) / len(ways)
+        if turns < 0.5 and free > 0.12:
+            out[name] = round(gap, 4)
+    return out
+
+
+def _stop_outside(params: dict[str, Any], marks: dict[str, Vector], chains: list[dict[str, Any]], meshes: list[Any], tall: float) -> None:
+    spots = dict(marks)
+    for chain in chains:
+        spots.update({f"{chain['name']}, point {i + 1}": Vector(p) for i, p in enumerate(chain["points"])})
+    allowed = set(params.get("allow_outside") or [])
+    found = {k: v for k, v in _points_outside(spots, meshes, tall, chains).items() if k not in allowed and k.split(",")[0] not in allowed}
+    if found:
+        far = ", ".join(f"{k} ({v * 100:.1f} cm)" for k, v in sorted(found.items(), key=lambda x: -x[1]))
+        raise ValueError(
+            f"Nothing was made: these points of the skeleton are outside the body: {far}. Show the picture of rig_landmarks to the user, "
+            "correct them, and call again. Only for a part that really has no mesh there, and after the user agrees, name it in allow_outside."
+        )
+
+
 def op_rig_landmarks(params: dict[str, Any]) -> dict[str, Any]:
     _load_or_reset_blend(params.get("blend_in"))
     template = _template(params)
@@ -235,6 +282,9 @@ def op_rig_landmarks(params: dict[str, Any]) -> dict[str, Any]:
     marks, guessed = _all_landmarks(params, template, points)
     size = float(np.ptp(points[:, 2]))
     dots = []
+    spots = {**marks, **{f"{c['name']}, point {i + 1}": Vector(p) for c in params.get("chains") or [] for i, p in enumerate(c["points"])}}
+    outside = _points_outside(spots, meshes, size, params.get("chains") or [])
+    dots += [(spots[name], size * 0.022, (1.0, 0.0, 1.0)) for name in outside]
     for name, point in marks.items():
         color = (0.1, 0.4, 1.0) if name.endswith("_l") else (1.0, 0.25, 0.1) if name.endswith("_r") else (0.1, 0.9, 0.2)
         dots.append((point, size * 0.012, color))
@@ -244,8 +294,10 @@ def op_rig_landmarks(params: dict[str, Any]) -> dict[str, Any]:
         "template": template,
         "landmarks": {k: [round(float(x), 4) for x in v] for k, v in marks.items() if not k.endswith("_r") or k in (params.get("landmarks") or {})},
         "guessed": guessed,
+        "outside_the_body_m": outside,
         **images,
-        "next": "Open the picture. Correct the points that are out of place and call again with landmarks. "
+        "next": "Open the picture. Points in outside_the_body_m have a large pink dot, and rig_create stops while there is one. "
+        "Correct the points that are out of place and call again with landmarks. "
         "Show it to the user, and only then call rig_create with the same landmarks.",
     }
 
@@ -600,6 +652,7 @@ def op_mesh_rebuild(params: dict[str, Any]) -> dict[str, Any]:
     bones = [b for b in _bones_of(template, marks) + _chain_bones(chains, center) if not b[0].startswith("Shoulder")]
     if not bones:
         raise ValueError("The template 'chains' needs at least one chain.")
+    _stop_outside(params, marks, chains, [obj], tall)
     size = float(params.get("voxel_m") or max(high - low) / 340)
     margin = 8 * size
     shape = np.ceil((high - low + 2 * margin) / size).astype(int) + 1
@@ -626,8 +679,13 @@ def op_mesh_rebuild(params: dict[str, Any]) -> dict[str, Any]:
             f"Only {share:.0%} of the skeleton is inside the body after closing holes of {hole * size * 100:.0f} cm. Open the picture of "
             "rig_landmarks: points outside the body? Correct them. Points right? The mesh has larger holes: close them first."
         )
-    if share < 0.9:
-        warnings.append(f"{1 - share:.0%} of the skeleton stayed outside the body: look at the landmarks, and for a part that came out flat.")
+    if share < 0.9 and not params.get("allow_outside"):
+        held = np.array([body[tuple(c)] for c in cells]).reshape(len(sure), -1).mean(axis=1)
+        loose = [n for n, h in zip([n for n, line in zip(names, lines) if any(line is s for s in sure)], held) if h < 0.7]
+        raise ValueError(
+            f"Nothing was made: {1 - share:.0%} of the skeleton runs outside the body, at {', '.join(loose) or 'several bones'}. Show the picture of "
+            "rig_landmarks to the user and correct the points at both ends of these bones. If the points are right, that part is flat or open: close it first."
+        )
 
     thick = cubes.thickness(lines, body, start, size, tall * 0.008, tall * 0.16)
     for i, n in enumerate(names):
@@ -793,6 +851,8 @@ def op_rig_create(params: dict[str, Any]) -> dict[str, Any]:
     name = str(params.get("name") or "RIG_" + re.sub(r"^(SK|SM)_", "", _asset_name(meshes[0].name)))
     points = np.concatenate([_world_vertices(o) for o in meshes])
     marks, guessed = _all_landmarks(params, template, points)
+    rigids = set(params.get("rigid") or {})
+    _stop_outside(params, marks, chains, [o for o in meshes if o.name not in rigids] or meshes, float(np.ptp(points[:, 2])))
     bones = _bones_of(template, marks) + _chain_bones(chains, _center(points, params.get("landmarks")))
     snout = _snout_of(points, bones)
     if snout:
@@ -1312,7 +1372,12 @@ def op_fur_tufts(params: dict[str, Any]) -> dict[str, Any]:
     if limit < 9:
         raise ValueError("tris_max has to be at least 9, one tuft.")
     rng = np.random.default_rng(int(params.get("seed", 0)))
-    share = _face_share(body, armature, _bone_family(armature, list(params["bones"])))
+    wanted = _bone_family(armature, list(params["bones"]))
+    if any(bone_roles.role(b) == "head" for b in wanted):
+        wanted |= {"Jaw"} & {b.name for b in armature.data.bones}  # the chin left the head when it got a jaw
+    share = _face_share(body, armature, wanted)
+    if (kinds := body.data.attributes.get(KIND_LAYER)) is not None:  # no fur inside the mouth, nor on an eyelid
+        share[[any(kinds.data[v].value for v in p.vertices) for p in body.data.polygons]] = 0.0
     near = params.get("near") or []
     middle = _middle_of(body, armature)
     if near:

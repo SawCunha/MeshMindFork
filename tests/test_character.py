@@ -84,7 +84,7 @@ def bvh(frames: list[dict[str, tuple[float, float, float]]], hips: list[tuple[fl
 class CharacterCase(PipelineCase):
     def fox(self, **options: object) -> dict:
         self.python(BIPED)
-        return self.call("rig_create", name="RIG_Fox", chains=[TAIL, EAR], **options)
+        return self.call("rig_create", name="RIG_Fox", chains=[TAIL, EAR], **{"allow_outside": ["Ear"], **options})  # this fox has no ears
 
     def report(self, **options: object) -> dict:
         glb = str(self.dir / "out.glb")
@@ -100,7 +100,7 @@ class TestSkeleton(CharacterCase):
         self.assertAlmostEqual(seen["landmarks"]["hand_l"][0], 0.78, delta=0.06)
         self.assertLess(abs(seen["landmarks"]["chest"][1]), 0.03, "the tail pulled the spine")
         self.assertEqual(set(self.objects()), {"SK_Fox"})  # the drawing leaves nothing behind
-        made = self.call("rig_create", chains=[TAIL, EAR], landmarks={"head_top": [0, 0, 1.7]})
+        made = self.call("rig_create", chains=[TAIL, EAR], landmarks={"head_top": [0, 0, 1.7]}, allow_outside=["Ear"])
         self.assertNotIn("head_top", " ".join(made["warnings"]))
         self.assertTrue({"Tail04", "Ear_L", "Ear_R", "UpperArm_L", "Toe_R"} <= set(made["bones"]))
         report = self.report()
@@ -148,7 +148,9 @@ class TestSkeleton(CharacterCase):
             with self.subTest(name):
                 self.blend, self.started = str(self.dir / f"{name}.blend"), False
                 self.python(code)
-                made = self.call("rig_create", template=template, chains=chains)
+                # The legs of this dog are straight, and the guess bends them out of the skin.
+                marks = {"elbow_l": [0.1, -0.35, 0.3], "knee_l": [0.1, 0.365, 0.3], "ankle_l": [0.1, 0.375, 0.12]} if name == "dog" else {}
+                made = self.call("rig_create", template=template, chains=chains, landmarks=marks)
                 self.assertIn(bone, made["bones"])
                 self.assertEqual([i for i in self.report()["issues"] if i["code"] != "RIG_HUMANOID"], [])
                 poses = self.call("rig_pose_test", output_dir=str(self.dir / name), resolution=[32, 32], poses=["squat", "chains_side"])
@@ -190,7 +192,7 @@ class TestSkeleton(CharacterCase):
 
     def test_left_and_right_do_not_follow_a_sword(self) -> None:
         self.python(BIPED + "\ntubes('SK_Sword', [((-.8,0,1.35),(-1.9,0,1.35),.03,.02)], .02)")
-        made = self.call("rig_create", chains=[EAR], landmarks={n: [0, 0, z] for n, z in (("hips", .95), ("chest", 1.2), ("neck", 1.42), ("head", 1.5), ("head_top", 1.7))}, rigid={"SK_Sword": "Hand_R"})
+        made = self.call("rig_create", chains=[EAR], landmarks={n: [0, 0, z] for n, z in (("hips", .95), ("chest", 1.2), ("neck", 1.42), ("head", 1.5), ("head_top", 1.7))}, rigid={"SK_Sword": "Hand_R"}, allow_outside=["Ear"])
         self.python(
             "b = next(o for o in bpy.data.objects if o.type == 'ARMATURE').data.bones\n"
             "for n in ('UpperLeg', 'LowerArm', 'Ear'):\n"
@@ -713,7 +715,7 @@ class TestRebuild(CharacterCase):
 
     def test_wrong_requests(self) -> None:
         self.draft()
-        with self.assertRaisesRegex(RuntimeError, "inside the body"):
+        with self.assertRaisesRegex(RuntimeError, "outside the body"):
             far = {k: [v[0], v[1] + 2, v[2]] for k, v in self.LANDMARKS.items()}
             self.call("mesh_rebuild", object_name="SK_Draft", landmarks=far, voxel_m=0.012)
         with self.assertRaisesRegex(RuntimeError, "Wing"):

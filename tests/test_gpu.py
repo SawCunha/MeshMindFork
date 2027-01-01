@@ -82,6 +82,10 @@ class TestOneModelAtATime(unittest.TestCase):
         done = subprocess.run([sys.executable, "-m", "meshmind", "gpu", "run", "--name", "X", "--wait", "0", "--", sys.executable, "-c", ""], capture_output=True, check=False)
         self.assertEqual(done.returncode, gpu.BUSY_EXIT_CODE)
         self.stop(first)
+        for _ in range(50):  # a busy computer takes a moment to let go of the lock
+            if gpu.status()["running"] is None:
+                break
+            time.sleep(0.1)
         self.assertIsNone(gpu.status()["running"])
         self.generate()
         self.assertTrue((self.dir / "ran").exists())

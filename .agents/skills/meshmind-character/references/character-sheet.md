@@ -18,7 +18,7 @@ Nothing here has a silent default. Skip what the request or the project already 
 | **Clothes** | Which pieces, which can be swapped, which layers go together | Each piece separate, as in the example |
 | **Fabrics** | Material of each piece, color, wear, and origin of the texture | Two options in words per piece |
 | **Movement** | Clips needed, which loop, whether there is a library, and who animates | Idle, walk, run |
-| **Face** | Talks, only blinks, or does not move | Blink, smile, and four mouths |
+| **Face** | Talks, only blinks, or does not move; which moods; fangs or flat teeth | Blink, moods, and four mouths. The picture has the mouth closed and the eyes open |
 | **Polygons** | See `budget.md`: a conversation, not a form field | A range, and what it buys |
 
 "I do not know" is a good answer. Suggest the choice that is easiest to change later, and write it under "Assumed".

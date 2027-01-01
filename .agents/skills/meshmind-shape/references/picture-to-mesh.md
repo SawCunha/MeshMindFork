@@ -52,8 +52,9 @@ A draft has holes, double walls, fur fused to the skin, and hands grown into the
 2. `meshmind:mesh_rebuild` with the same points: closes holes, sets apart what only touches, and reduces. Fur fused to the body? `tufts_off_m`, 0.022 for 1.8 m, with the ears in `keep_bones`. Horns, glasses and jewels go in `keep`. It takes about a minute.
 3. Look at it in `clay` from four sides. A finger, an ear or the tip of the tail is gone? Add it to `keep` and start again from the draft. `edges_still_joined` above zero? A landmark of that limb is out of place.
 4. `meshmind:uv_unwrap_and_pack`, and `meshmind:bake_pbr_maps` with the draft, now `<name>_High`, in `high_object`. `cage_extrusion` 0.03 reached the tufts on a body of 1.8 m.
-5. `meshmind:rig_create` with the same points and chains. It reads which part each vertex belongs to, so a hand beside the thigh does not pull it. Then `meshmind:rig_pose_test` with the arms up: that is where a bad cut shows.
-6. `meshmind:fur_tufts` gives the fur back, with the baked color. Then clips, and the LODs last.
+5. `meshmind:rig_create` with the same points and chains. It makes nothing when a point is outside the body, and names it: show the picture to the user and correct it. It reads which part each vertex belongs to, so a hand beside the thigh does not pull it. Then `meshmind:rig_pose_test` with the arms up: that is where a bad cut shows.
+6. It talks or blinks? `meshmind:face_create`, by `face.md` of `meshmind-character`. For that the picture needs the mouth closed.
+7. `meshmind:fur_tufts` gives the fur back, with the baked color. Then clips, and the LODs last.
 
 What it does not fix: fingers closed in a fist stay closed, a limb that the draft does not have is not made, and a face with the wrong features stays wrong. For those, a better picture.
 

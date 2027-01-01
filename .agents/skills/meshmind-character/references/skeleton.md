@@ -37,7 +37,7 @@ Numbers are a [proposal]. Take away what the game does not show.
 | Muzzle, tongue | 0 or 1, 0 to 3 | |
 | Wings | Shoulder, elbow, wrist, and 1 per group of feathers | Not researched: treat as a start |
 
-**Face:** about 8 blend shapes do a lot: blink on each side, smile, anger, and four mouths. A full set is 15 mouths for speech, or 52 for face tracking.
+**Face:** about 8 blend shapes do a lot: blink on each side, smile, anger, and four mouths. A full set is 15 mouths for speech, or 52 for face tracking. `meshmind:face_create` makes the first two sets, with the bones: `face.md`.
 
 **Every bone costs.** Unity measured about 50% more for 15 extra bones on a 30-bone Generic rig. [source]
 

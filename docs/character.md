@@ -12,6 +12,8 @@ Serve para qualquer animal ou criatura, estilo e engine. Peça com as suas palav
 | Consertar um corpo rasgado ou com partes coladas, como o rascunho de um modelo de IA | `mesh_rebuild` | Não |
 | Esqueleto e pesos: bípede, quatro patas, ave ou cadeias (cobra, corda) | `rig_create` | Não |
 | Dobrar em poses extremas, medir e mostrar | `rig_pose_test` | Não |
+| Marcar a boca e os olhos, e ver onde será o corte | `face_landmarks` | Não |
+| Boca que abre, dentes, língua, piscar, fala e humores | `face_create` | Não |
 | Roupa tirada do corpo, já com pesos | `garment_from_body` | Não |
 | Roupa ou acessório feito fora seguir o corpo | `rig_transfer_weights` | Não |
 | Separar a pele que a roupa esconde | `body_hide_covered` | Não |
@@ -25,7 +27,15 @@ Serve para qualquer animal ou criatura, estilo e engine. Peça com as suas palav
 | Esqueleto para uma criatura que as outras não resolvem | `neural_rig_mesh` (UniRig) | Sim |
 | Movimento humano descrito em palavras | `neural_make_motion` (Kimodo) | Sim |
 
-Ainda não há ferramenta para expressões do rosto, gola, bolso e dobras da roupa, cabelo longo, pelo com transparência e simulação de tecido. Isso é trabalho de uma pessoa no Blender.
+Ainda não há ferramenta para rugas do nariz, rastreamento do rosto, gola, bolso e dobras da roupa, cabelo longo, pelo com transparência e simulação de tecido. Isso é trabalho de uma pessoa no Blender.
+
+## Rosto
+
+Mande imagens com a **boca fechada** e os olhos abertos. A ferramenta mostra, sobre o modelo, a linha onde a boca vai abrir e o contorno das pálpebras. **Nada é cortado antes do seu sim.** Serve para focinho e para rosto humano.
+
+Depois do sim, saem a boca com interior, gengiva, dentes em cima e embaixo e língua, os ossos da mandíbula, da língua, dos olhos e das pálpebras, e as expressões: 4 bocas ou as 15 de fala, piscar com um olho ou os dois, sorriso, triste, medo, rosnado e sobrancelhas. Tudo vai no GLB e no FBX, em todos os LODs.
+
+Um olho pintado na pele pisca, mas não olha para o lado: para isso precisa ser uma peça separada.
 
 ## LOD e câmera
 
@@ -54,6 +64,7 @@ O MeshMind para aí. Quem recebe não precisa conhecê-lo. O documento diz no to
 
 - Raposa em pé, montada com formas simples: esqueleto com cauda e orelhas, camisa, calça, pelo na cauda, dez poses e exportação em GLB e FBX.
 - Movimentos que os autores do Kimodo publicam, passados para ela.
+- Rosto em um lobo com focinho e no escaneamento de uma cabeça humana: nenhuma borda aberta, e as 25 expressões iguais no GLB e no FBX.
 - Raposa de quatro patas, da Khronos, e modelos simples de ave e cobra.
 
 **Não foi testado:** um personagem de jogo terminado, a importação na Unity e na Unreal, e o UniRig e o Kimodo rodando, porque não havia placa de vídeo. Espere uma ou duas rodadas de ajuste nos ombros, no quadril e na base da cauda.
